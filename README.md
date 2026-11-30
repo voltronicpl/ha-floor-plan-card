@@ -275,6 +275,7 @@ Pełny przykład ze wszystkimi pokojami: [`examples/karta_hacs.yaml`](examples/k
 | `image` | Własne tło (domyślnie `plan_domu_noc.png`). |
 | `rooms.<pokój>.light` | Encja światła: włączone = pokój podświetlony. |
 | `rooms.<pokój>.temperature` | Sensor temperatury pod ikoną. |
+| `rooms.<pokój>.humidity` | Sensor wilgotności: mniejsza pigułka z kroplą pod temperaturą (np. „46%”). Puste = brak. Też w edytorze przy każdym pokoju. W YAML wpisz pokój razem ze światłem i temperaturą (wpis zastępuje domyślny pokój). |
 | `rooms.<pokój>.left` / `top` | Przesunięcie ikony w % (opcjonalnie). |
 | `rooms.<pokój>.icon` | Inna ikona (domyślnie `mdi:lightbulb`). |
 | `covers.brama` / `brama_wjazdowa` / `drzwi1` / `drzwi2` | Encje stanu: brama garażowa, brama wjazdowa (suwana), drzwi. |

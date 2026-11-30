@@ -23,7 +23,7 @@
  * winter_from_nov15: true (domyślnie; zima od 15 listopada, święta od 1 grudnia)
  */
 
-const CARD_VERSION = "1.8.5";
+const CARD_VERSION = "1.8.6";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
 function roomPoly(config, orient, rk) {
@@ -364,8 +364,14 @@ function buildThemed(config, key) {
     }
     // temperatura pod ikoną pokoju (albo w jej miejscu, gdy pokój nie ma ikony)
     const withIcon = !!(room.light && (tr.light || poly) && config.light_icons !== false);
-    if (room.temperature || config.show_empty_temp) {
+    const hasTemp = !!(room.temperature || config.show_empty_temp);
+    if (hasTemp) {
       badges.push({ kind: "temp", entity: room.temperature || null, name: room.name || def.name, pos: [il, it], below: withIcon });
+    }
+    // wilgotność: mniejsza pigułka pod temperaturą (bez encji = nic się nie zmienia)
+    if (room.humidity) {
+      badges.push({ kind: "hum", entity: room.humidity, name: room.name || def.name, pos: [il, it],
+        shift: hasTemp ? (withIcon ? 1.08 : 0.5) : (withIcon ? 0.62 : 0) });
     }
   }
 
@@ -802,6 +808,11 @@ const BADGE_CSS = `
 .fp-cam-label ha-icon { color: #ff5d6c; }
 .fp-cam:hover { box-shadow: 0 0 0 2px rgba(255, 200, 120, 0.8), 0 4px 14px rgba(0, 0, 0, 0.55); }
 .fp-temp.fp-below { transform: translate(-50%, calc(var(--fp-s) * 0.62)); }
+.fp-temp.fp-hum { font-size: calc(var(--fp-s) * 0.28); --mdc-icon-size: calc(var(--fp-s) * 0.3);
+  padding: calc(var(--fp-s) * 0.03) calc(var(--fp-s) * 0.16) calc(var(--fp-s) * 0.03) calc(var(--fp-s) * 0.07); }
+.fp-temp.fp-hum ha-icon { color: #7fd0ff; }
+.fp-temp.fp-hum.dry ha-icon { color: #ffcf6b; }
+.fp-temp.fp-hum.wet ha-icon { color: #4f9dff; }
 `;
 
 // ==== BRAMA SUWANA (rysunek SVG w stylu planu, bez bibliotek) ====
@@ -986,6 +997,7 @@ class HaFloorPlanCardEditor extends HTMLElement {
       const r = rooms[k] || {};
       d[`${k}__light`] = r.light || "";
       d[`${k}__temperature`] = r.temperature || "";
+      d[`${k}__humidity`] = r.humidity || "";
     }
     return d;
   }
@@ -1018,6 +1030,7 @@ class HaFloorPlanCardEditor extends HTMLElement {
         schema: [
           { name: `${k}__light`, selector: lightSel },
           { name: `${k}__temperature`, selector: tempSel },
+          { name: `${k}__humidity`, selector: tempSel },
         ],
       })),
     ];
@@ -1035,6 +1048,7 @@ class HaFloorPlanCardEditor extends HTMLElement {
     if (labels[n]) return labels[n];
     if (n.endsWith("__light")) return "Światło";
     if (n.endsWith("__temperature")) return "Czujnik temperatury";
+    if (n.endsWith("__humidity")) return "Czujnik wilgotności (pod temperaturą; puste = brak)";
     if (n.startsWith("cover__")) return `${COVERS[n.slice(7)].name} – stan`;
     if (n.startsWith("open__")) return `${COVERS[n.slice(6)].name}: stan „otwarta” (np. on, open; puste = on/open/opening)`;
     if (n === "gate_action") return "Otwieranie bramy (encja do wywołania)";
@@ -1064,10 +1078,11 @@ class HaFloorPlanCardEditor extends HTMLElement {
     for (const k of EDITOR_ROOMS) {
       const light = d[`${k}__light`] || undefined;
       const temperature = d[`${k}__temperature`] || undefined;
+      const humidity = d[`${k}__humidity`] || undefined;
       const def = DEFAULT_ROOMS[k] || {};
-      if (light === def.light && temperature === def.temperature) continue; // jak domyślnie
-      if (!light && !temperature) { if (DEFAULT_ROOMS[k]) rooms[k] = false; continue; }
-      rooms[k] = { ...(light ? { light } : {}), ...(temperature ? { temperature } : {}) };
+      if (light === def.light && temperature === def.temperature && humidity === def.humidity) continue; // jak domyślnie
+      if (!light && !temperature && !humidity) { if (DEFAULT_ROOMS[k]) rooms[k] = false; continue; }
+      rooms[k] = { ...(light ? { light } : {}), ...(temperature ? { temperature } : {}), ...(humidity ? { humidity } : {}) };
     }
     c.rooms = Object.keys(rooms).length ? rooms : undefined;
     this._emit(c);
@@ -1940,6 +1955,13 @@ class HaFloorPlanCard extends HTMLElement {
         el.title = `${b.name} - światło`;
         el.innerHTML = `<ha-icon icon="${b.icon || "mdi:lightbulb-outline"}"></ha-icon>`;
         this._bindPress(el, b.entity);
+      } else if (b.kind === "hum") {
+        el.className = "fp-temp fp-hum";
+        // pod temperaturą (o shift × rozmiar ikonki), a bez temperatury w jej miejscu
+        el.style.transform = b.shift ? `translate(-50%, calc(var(--fp-s) * ${b.shift}))` : "translate(-50%, -50%)";
+        el.title = `${b.name} - wilgotność`;
+        el.innerHTML = `<ha-icon icon="mdi:water-percent"></ha-icon><span></span>`;
+        this._bindPress(el, b.entity, true);
       } else {
         el.className = b.below ? "fp-temp fp-below" : "fp-temp";
         el.title = `${b.name} - temperatura`;
@@ -2362,6 +2384,15 @@ class HaFloorPlanCard extends HTMLElement {
         const want = b.icon || (on ? "mdi:lightbulb-on" : "mdi:lightbulb-outline");
         if (icon && icon.getAttribute("icon") !== want) icon.setAttribute("icon", want);
       } else {
+        if (b.kind === "hum") {
+          const hs = b.el.lastChild;
+          const hv = st ? parseFloat(st.state) : NaN;
+          const ht = isNaN(hv) ? "–" : `${Math.round(hv)}%`;
+          if (hs.textContent !== ht) hs.textContent = ht;
+          b.el.classList.toggle("dry", !isNaN(hv) && hv < 35);
+          b.el.classList.toggle("wet", !isNaN(hv) && hv > 65);
+          continue;
+        }
         const span = b.el.lastChild;
         const v = st ? parseFloat(st.state) : NaN;
         let txt = "–";
