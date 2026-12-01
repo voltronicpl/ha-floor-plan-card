@@ -23,7 +23,7 @@
  * winter_from_nov15: true (domyślnie; zima od 15 listopada, święta od 1 grudnia)
  */
 
-const CARD_VERSION = "1.8.8";
+const CARD_VERSION = "1.8.9";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
 function roomPoly(config, orient, rk) {
@@ -690,6 +690,7 @@ const BADGE_CSS = `
   box-shadow: 0 0 calc(var(--fp-s) * 0.18) rgba(255, 176, 72, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4); }
 .fp-light.na { opacity: 0.45; }
 .fp-tv { position: absolute; pointer-events: auto; cursor: pointer; border-radius: 6px; -webkit-tap-highlight-color: transparent;
+  min-width: 44px; min-height: 44px; transform: translate(-50%, -50%); touch-action: manipulation;
   transition: box-shadow 0.25s ease, background 0.25s ease; }
 .fp-tv:hover, .fp-tv.hit { background: rgba(90, 170, 255, 0.18); box-shadow: 0 0 0 2px rgba(120, 190, 255, 0.85), 0 0 14px rgba(90, 170, 255, 0.7); }
 .fp-light.fp-vent { width: calc(var(--fp-s) * 0.72); height: calc(var(--fp-s) * 0.72); --mdc-icon-size: calc(var(--fp-s) * 0.44); }
@@ -1930,9 +1931,34 @@ class HaFloorPlanCard extends HTMLElement {
         el.className = "fp-tv";
         el.style.width = `${b.size[0]}%`;
         el.style.height = `${b.size[1]}%`;
+        // środek pola na środku telewizora; na telefonie pole ma min. 44 × 44 px, żeby trafić palcem
+        el.style.left = `${b.pos[0] + b.size[0] / 2}%`;
+        el.style.top = `${b.pos[1] + b.size[1] / 2}%`;
         el.title = this._config.tv_card && this._config.tv_card.type ? `Telewizor – pilot (${this._config.tv_card.type})` : b.nav ? `Telewizor – pilot (${b.nav})` : b.entity ? `Telewizor – pilot (${b.entity})` : "Telewizor – wybierz encję pilota w edytorze karty";
+        // telefon: pilot otwiera się już na puszczenie palca (klik potrafił nie dojść albo trafić w światło salonu)
+        let tvDown = null;
+        let tvTouchAt = 0;
+        el.addEventListener("pointerdown", (ev) => {
+          if (ev.pointerType === "mouse") return;
+          ev.stopPropagation();
+          tvDown = { x: ev.clientX, y: ev.clientY, t: Date.now() };
+        });
+        el.addEventListener("pointerup", (ev) => {
+          if (ev.pointerType === "mouse" || !tvDown) return;
+          const d = tvDown; tvDown = null;
+          ev.stopPropagation();
+          if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) > 12 || Date.now() - d.t > 700) return;
+          if ((this._touchN || 0) > 0 || Date.now() - (this._multiAt || 0) < 900) return; // pinch / przesuwanie
+          tvTouchAt = Date.now();
+          openTv();
+        });
+        el.addEventListener("pointercancel", () => { tvDown = null; });
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
+          if (Date.now() - tvTouchAt < 800) return; // już otwarte z dotyku
+          openTv();
+        });
+        const openTv = () => {
           el.classList.add("hit");
           setTimeout(() => el.classList.remove("hit"), 400);
           const tcard = this._config.tv_card;
@@ -1944,7 +1970,7 @@ class HaFloorPlanCard extends HTMLElement {
           } else if (b.entity) {
             this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: b.entity }, bubbles: true, composed: true }));
           }
-        });
+        };
       } else if (b.kind === "vent") {
         el.className = "fp-light fp-vent";
         el.title = b.entity ? `Wietrzenie – kliknij, żeby włączyć (${b.entity}); przytrzymaj = szczegóły` : "Wietrzenie – wybierz encję w edytorze karty";
@@ -2662,7 +2688,7 @@ class HaFloorPlanCard extends HTMLElement {
     document.addEventListener("keydown", onKey);
     x.addEventListener("click", (e) => { e.stopPropagation(); close(); });
     const openedAt = Date.now();
-    ov.addEventListener("click", (e) => { e.stopPropagation(); if (e.target === ov && Date.now() - openedAt > 400) close(); });
+    ov.addEventListener("click", (e) => { e.stopPropagation(); if (e.target === ov && Date.now() - openedAt > 700) close(); });
     this._popupClose = close;
     document.body.appendChild(ov);
     try {
