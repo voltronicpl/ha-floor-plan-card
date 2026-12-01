@@ -37,7 +37,7 @@ Karta sama dobiera wygląd planu (`theme: auto`, domyślnie):
 | 7 stycznia – koniec lutego | zima |
 
 - **Dzień / noc** według `sun.sun`: po zachodzie słońca (`below_horizon`) wersja nocna, zmienia się na żywo.
-- **Orientacja ekranu**: telefon pionowo dostaje plan pionowy (`pion`), a reszta poziomy (`poziom`). Święta w poziomie mają szeroki plan (`szeroki`).
+- **Orientacja ekranu**: telefon pionowo dostaje plan pionowy (`pion`), a reszta poziomy (`poziom`). Święta w poziomie mają szeroki plan (`szeroki`), od 1.8.7 z zaśnieżonym ogrodem, płotem i choinkami u góry i na dole (oryginalne tło zostało w `tlo_oryginal.webp`).
 - Zamknięta brama i drzwi to samo tło, otwarte dostają nakładkę `*_otwarte`.
 
 Wymuszenie jednego motywu:
