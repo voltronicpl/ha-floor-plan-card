@@ -26,7 +26,7 @@
  * swieta_areas: { pion: {...}, poziom: {...} }  (osobne obszary świateł, bramy, drzwi i ikon na święta; edytor)
  */
 
-const CARD_VERSION = "1.9.2";
+const CARD_VERSION = "1.9.3";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
 // Święta mają osobny zestaw: swieta_areas: { poziom|pion|szeroki: { salon: [...], _dom: [...],
