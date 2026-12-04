@@ -19,11 +19,13 @@
  * slide_gate: true      (rysunek bramy suwanej przy kamerze „przód”; false = ukryj)
  * gate_action: switch.sterownik_bramy  (co wywołać po „Tak”), gate_hold_ms: 1000
  * cameras: { przod, wejscie, tyl }   (encje camera.*, false = ukryj)
+ * camera_refresh: 3      (co ile sekund nowa klatka z kamery; min. 1, domyślnie 3)
+ * camera_live: false     (true = obraz na żywo przez strumień HA/WebRTC zamiast klatek)
  * show_empty_temp: false (true = „–” w pokojach bez czujnika temperatury)
  * winter_from_nov15: true (domyślnie; zima od 15 listopada, święta od 1 grudnia)
  */
 
-const CARD_VERSION = "1.9.0";
+const CARD_VERSION = "1.9.1";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
 function roomPoly(config, orient, rk) {
@@ -801,6 +803,9 @@ const BADGE_CSS = `
   background: #0b0f15; border: 1px solid rgba(255, 255, 255, 0.25); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55); }
 .fp-cam img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .fp-cam.na img { visibility: hidden; }
+.fp-cam-live { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden;
+  --ha-card-border-radius: 0; --ha-card-border-width: 0; --ha-card-box-shadow: none; }
+.fp-cam-live hui-image, .fp-cam-live ha-camera-stream, .fp-cam-live video, .fp-cam-live img { height: 100%; object-fit: cover; }
 .fp-cam-label { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 3px;
   padding: 2px 6px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.75)); color: #fff;
   font: 600 calc(var(--fp-s) * 0.3) / 1.2 var(--paper-font-body1_-_font-family, system-ui, sans-serif);
@@ -1630,7 +1635,10 @@ class HaFloorPlanCard extends HTMLElement {
     // co minutę sprawdza datę (zmiana pory roku o północy)
     if (!this._timer) this._timer = setInterval(() => this._refresh(), 60000);
     // kamery odświeżają się także, gdy w HA nic się nie zmienia
-    if (!this._camTimer) this._camTimer = setInterval(() => this._updateLayers(), 10000);
+    if (!this._camTimer) {
+      const every = Math.max(1, Number(this._config && this._config.camera_refresh) || 3) * 1000;
+      this._camTimer = setInterval(() => this._updateLayers(), every);
+    }
   }
 
   disconnectedCallback() {
@@ -1925,6 +1933,21 @@ class HaFloorPlanCard extends HTMLElement {
         el.title = b.name;
         el.innerHTML = `<img alt=""><div class="fp-cam-label"><ha-icon icon="mdi:cctv"></ha-icon><span></span></div>`;
         el.querySelector("span").textContent = b.name.replace(/^Kamera /, "");
+        // ten sam <img> co przed przebudową karty: ostatnia klatka zostaje, zamiast czerni
+        if (!this._camImgs) this._camImgs = {};
+        const old = this._camImgs[b.entity];
+        if (old) el.replaceChild(old, el.firstChild);
+        else this._camImgs[b.entity] = el.firstChild;
+        if (this._config.camera_live === true) {
+          try {
+            const live = helpers.createCardElement({ type: "picture-entity", entity: b.entity, camera_view: "live",
+              show_name: false, show_state: false, tap_action: { action: "none" } });
+            live.className = "fp-cam-live";
+            if (this._hass) live.hass = this._hass;
+            el.insertBefore(live, el.firstChild.nextSibling);
+            b.live = live;
+          } catch (e) { console.error("ha-floor-plan-card kamera na żywo:", e); }
+        }
         this._bindPress(el, b.entity, true); // klik = podgląd na żywo (okno encji)
       } else if (b.kind === "tv") {
         el.className = "fp-tv";
@@ -2381,15 +2404,30 @@ class HaFloorPlanCard extends HTMLElement {
         continue;
       }
       if (b.kind === "camera") {
-        // obrazek z kamery odświeżany co 10 s (adres z tokenem bierzemy z encji)
+        // klatka z kamery co camera_refresh s (adres z tokenem bierzemy z encji). Nowa klatka ładuje się w tle
+        // i podmienia dopiero, gdy przyjdzie cała; błąd albo chwilowe „unavailable” zostawia ostatnią klatkę.
+        if (b.live) b.live.hass = this._hass;
         const pic = st && st.attributes && st.attributes.entity_picture;
-        const img = b.el.firstChild;
-        b.el.classList.toggle("na", !pic || st.state === "unavailable");
-        if (pic && (!b._t || now - b._t > 10000 || b._pic !== pic)) {
+        const img = b.el.querySelector("img");
+        const hasFrame = !!(img && img.getAttribute("src") && img.naturalWidth);
+        b.el.classList.toggle("na", !hasFrame && (!pic || st.state === "unavailable"));
+        const every = Math.max(1, Number(this._config.camera_refresh) || 3) * 1000;
+        const busy = this._camBusy || (this._camBusy = {});
+        if (pic && img && !document.hidden && (!busy[b.entity] || now - busy[b.entity] > 15000)
+          && (!b._t || now - b._t >= every - 200 || b._pic !== pic || !hasFrame)) {
           b._t = now;
           b._pic = pic;
+          busy[b.entity] = now;
           const url = this._hass.hassUrl ? this._hass.hassUrl(pic) : pic;
-          img.src = `${url}${url.includes("?") ? "&" : "?"}_t=${now}`;
+          const src = `${url}${url.includes("?") ? "&" : "?"}_t=${now}`;
+          const pre = new Image();
+          pre.onload = () => {
+            busy[b.entity] = 0;
+            const show = () => { img.src = src; b.el.classList.remove("na"); };
+            if (pre.decode) pre.decode().then(show, show); else show();
+          };
+          pre.onerror = () => { busy[b.entity] = 0; };
+          pre.src = src;
         }
         continue;
       }
