@@ -37,7 +37,7 @@ Karta sama dobiera wygląd planu (`theme: auto`, domyślnie):
 | 7 stycznia – koniec lutego | zima |
 
 - **Dzień / noc** według `sun.sun`: po zachodzie słońca (`below_horizon`) wersja nocna, zmienia się na żywo.
-- **Orientacja ekranu**: telefon pionowo dostaje plan pionowy (`pion`), a reszta poziomy (`poziom`). Święta w poziomie mają szeroki plan (`szeroki`), od 1.8.7 z zaśnieżonym ogrodem, płotem i choinkami u góry i na dole (oryginalne tło zostało w `tlo_oryginal.webp`).
+- **Orientacja ekranu**: telefon pionowo dostaje plan pionowy (`pion`), a reszta poziomy (`poziom`). Od 1.9.0 święta w poziomie dostają plan `poziom`, a w pionie `pion`, z domem dokładnie w tym samym miejscu i skali co lato (ikonki, światła, brama i drzwi w tych samych miejscach). Szeroki plan (`szeroki`, z zaśnieżonym ogrodem, płotem i choinkami) został i można go wymusić przez `theme: swieta_dzien_szeroki`. Stare tła świąteczne w pionie zostały jako `*_oryginal.webp`.
 - Zamknięta brama i drzwi to samo tło, otwarte dostają nakładkę `*_otwarte`.
 
 Wymuszenie jednego motywu:
@@ -47,7 +47,7 @@ type: custom:ha-floor-plan-card
 theme: zima_noc_poziom   # albo: classic = stary plan (obrazki PNG z dist/)
 ```
 
-Dostępne motywy: `lato|jesien|zima` × `dzien|noc` × `poziom|pion` oraz `swieta` × `dzien|noc` × `szeroki|pion`.
+Dostępne motywy: `lato|jesien|zima` × `dzien|noc` × `poziom|pion` oraz `swieta` × `dzien|noc` × `poziom|pion|szeroki`.
 
 **Warianty.** Niektóre motywy mają kilka wersji (`<motyw>_2`, `<motyw>_3`). Jesień ma po dwie
 wersje każdego motywu, a jesienna noc w pionie aż trzy (`jesien_noc_pion`, `_2`, `_3`, ta z drzewami).
