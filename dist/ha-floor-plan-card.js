@@ -23,16 +23,51 @@
  * camera_live: false     (true = obraz na żywo przez strumień HA/WebRTC zamiast klatek)
  * show_empty_temp: false (true = „–” w pokojach bez czujnika temperatury)
  * winter_from_nov15: true (domyślnie; zima od 15 listopada, święta od 1 grudnia)
+ * swieta_areas: { pion: {...}, poziom: {...} }  (osobne obszary świateł, bramy, drzwi i ikon na święta; edytor)
  */
 
-const CARD_VERSION = "1.9.1";
+const CARD_VERSION = "1.9.2";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
-function roomPoly(config, orient, rk) {
-  const a = config.room_areas && config.room_areas[orient] && config.room_areas[orient][rk];
-  if (!Array.isArray(a) || a.length < 3) return null;
+// Święta mają osobny zestaw: swieta_areas: { poziom|pion|szeroki: { salon: [...], _dom: [...],
+//   brama|drzwi1|drzwi2: [...] (obszar bramy/drzwi), ikona_<pokój>: [[x%, y%]] (miejsce ikony) } }.
+// W święta (1 XII – 6 I) karta bierze najpierw swieta_areas; czego tam nie ma, bierze z room_areas / domyślnych.
+const SEASON_AREAS = { swieta: "swieta_areas" };
+const ICON_PREFIX = "ikona_";
+function cleanPts(a, min) {
+  if (!Array.isArray(a) || a.length < min) return null;
   const pts = a.filter((p) => Array.isArray(p) && isFinite(p[0]) && isFinite(p[1])).map((p) => [Number(p[0]), Number(p[1])]);
-  return pts.length >= 3 ? pts : null;
+  return pts.length >= min ? pts : null;
+}
+function seasonArea(config, season, orient, key, min = 3) {
+  const sk = SEASON_AREAS[season];
+  const set = sk && config[sk];
+  return cleanPts(set && set[orient] && set[orient][key], min);
+}
+function roomPoly(config, orient, rk, season) {
+  const s = season && seasonArea(config, season, orient, rk);
+  if (s) return s;
+  return cleanPts(config.room_areas && config.room_areas[orient] && config.room_areas[orient][rk], 3);
+}
+// Motyw z poprawkami z sezonowego zestawu: obszary bramy/drzwi (prostokąt otaczający) i miejsca ikon.
+// Dzięki temu kamery, płot, alarm i kropki stanu liczą się od nowych miejsc.
+function themeWithSeasonAreas(config, th) {
+  const sk = SEASON_AREAS[th.season];
+  if (!sk || !config[sk] || !config[sk][th.orient]) return th;
+  const out = { ...th, rooms: { ...(th.rooms || {}) }, covers: { ...(th.covers || {}) } };
+  for (const [ck, tc] of Object.entries(out.covers)) {
+    const pts = seasonArea(config, th.season, th.orient, ck, 2);
+    if (!pts || !tc) continue;
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const box = [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+    if (box[2] < 0.3 || box[3] < 0.3) continue;
+    out.covers[ck] = { ...tc, icon: [box[0] + box[2] / 2, box[1] + box[3] / 2], open: { ...(tc.open || {}), box } };
+  }
+  for (const [rk, tr] of Object.entries(out.rooms)) {
+    const p = seasonArea(config, th.season, th.orient, ICON_PREFIX + rk, 1);
+    if (p && tr) out.rooms[rk] = { ...tr, iconSet: p[0] };
+  }
+  return out;
 }
 function polyCentroid(pts) {
   let a = 0, cx = 0, cy = 0;
@@ -74,7 +109,7 @@ function defaultHouseOutline(th) {
   return [[L + i, T + 0.3], [R - i, T + 0.3], [R + 0.4, B - fw], [R, B], [L, B], [L - 0.4, B - fw]];
 }
 function houseOutline(config, th) {
-  return roomPoly(config, th.orient, HOUSE_KEY) || defaultHouseOutline(th);
+  return roomPoly(config, th.orient, HOUSE_KEY, th.season) || defaultHouseOutline(th);
 }
 
 // Folder, z którego załadowano kartę (jak w EMS: new URL(..., import.meta.url)).
@@ -312,7 +347,7 @@ function boxStyle(box) {
 // layers = nakładki rysowane przez kartę nad obrazem (poświata świateł, otwarta brama/drzwi),
 // żeby mogły płynnie się rozjaśniać i gasnąć.
 function buildThemed(config, key) {
-  const th = THEMES[key];
+  const th = themeWithSeasonAreas(config, THEMES[key]);
   const base = (config.base_path || SCRIPT_BASE).replace(/\/$/, "");
   const dir = `${base}/themes/${key}`;
   const rooms = { ...DEFAULT_ROOMS, ...(config.rooms || {}) };
@@ -331,9 +366,9 @@ function buildThemed(config, key) {
     const room = rooms[rk] || {};
     const tr = th.rooms && th.rooms[rk];
     if (!tr) continue;
-    const poly = roomPoly(config, th.orient, rk);
-    // z narysowanym obszarem ikona idzie na środek obszaru
-    const [il, it] = poly ? polyCentroid(poly) : tr.icon;
+    const poly = roomPoly(config, th.orient, rk, th.season);
+    // ikona: miejsce ustawione w edytorze (święta), z narysowanym obszarem środek obszaru, inaczej domyślne
+    const [il, it] = tr.iconSet || (poly ? polyCentroid(poly) : tr.icon);
     const [tl, tt] = tr.temp || [il, it + 4];
     if (room.light && poly) {
       // własny obszar: poświata = rozjaśnione tło przycięte do wielokąta, klik w wielokąt = włącz/wyłącz
@@ -1310,13 +1345,62 @@ class HaFloorPlanCardEditor extends HTMLElement {
 
   // ---- Obszary świateł: rysowanie wielokątów na tle planu ----
   _areaThemeKey(orient) {
+    const season = this._aSeason();
+    const timeSel = this._aTime ? this._aTime.value : "auto";
     const cur = resolveTheme(this._config || {}, this._hass);
-    if (cur && THEMES[cur] && THEMES[cur].orient === orient) return cur;
-    return Object.keys(THEMES).find((k) => THEMES[k].orient === orient) || null;
+    if (!season && timeSel === "auto" && cur && THEMES[cur] && THEMES[cur].orient === orient) return cur;
+    const sun = this._hass && this._hass.states && this._hass.states["sun.sun"];
+    const time = timeSel !== "auto" ? timeSel : (sun && sun.state === "below_horizon" ? "noc" : "dzien");
+    const keys = Object.keys(THEMES).filter((k) => THEMES[k].orient === orient && (!season || THEMES[k].season === season));
+    if (!season && cur && THEMES[cur] && THEMES[cur].orient === orient) {
+      const same = keys.find((k) => THEMES[k].season === THEMES[cur].season && THEMES[k].time === time);
+      if (same) return same;
+    }
+    return keys.find((k) => THEMES[k].time === time) || keys[0] || null;
   }
 
-  _areas() {
-    const a = (this._config && this._config.room_areas) || {};
+  // który zestaw obszarów edytujemy: "" = zwykły (room_areas), "swieta" = osobny świąteczny (swieta_areas)
+  _aSeason() {
+    return this._aSet && SEASON_AREAS[this._aSet.value] ? this._aSet.value : "";
+  }
+
+  _aCfgKey(season = this._aSeason()) {
+    return season ? SEASON_AREAS[season] : "room_areas";
+  }
+
+  // rzeczy do wyboru w edytorze: pokoje + obrys domu, w świętach też brama/drzwi i miejsca ikon
+  _aItemName(k) {
+    if (k === HOUSE_KEY) return "Obrys domu (alarm)";
+    if (COVERS[k]) return COVERS[k].name;
+    if (k.startsWith(ICON_PREFIX) && ROOMS[k.slice(ICON_PREFIX.length)]) return `Ikona: ${ROOMS[k.slice(ICON_PREFIX.length)].name}`;
+    return ROOMS[k] ? ROOMS[k].name : k;
+  }
+
+  _aFillItems() {
+    const season = this._aSeason();
+    const prev = this._aRoom.value;
+    this._aRoom.innerHTML = "";
+    const group = (label, keys) => {
+      const g = document.createElement("optgroup");
+      g.label = label;
+      for (const k of keys) {
+        const o = document.createElement("option");
+        o.value = k;
+        o.textContent = this._aItemName(k);
+        g.appendChild(o);
+      }
+      this._aRoom.appendChild(g);
+    };
+    group("Obszary świateł", [...Object.keys(ROOMS), HOUSE_KEY]);
+    if (season) {
+      group("Brama i drzwi", Object.keys(COVERS));
+      group("Miejsce ikony (klik = postaw)", Object.keys(ROOMS).map((r) => ICON_PREFIX + r));
+    }
+    if ([...this._aRoom.options].some((o) => o.value === prev)) this._aRoom.value = prev;
+  }
+
+  _areas(cfgKey = this._aCfgKey()) {
+    const a = (this._config && this._config[cfgKey]) || {};
     const out = {};
     for (const [o, rooms] of Object.entries(a)) {
       if (!rooms || typeof rooms !== "object") continue;
@@ -1326,10 +1410,10 @@ class HaFloorPlanCardEditor extends HTMLElement {
     return out;
   }
 
-  _saveAreas(areas, pushUndo = true) {
+  _saveAreas(areas, pushUndo = true, cfgKey = this._aCfgKey()) {
     if (pushUndo) {
       this._areaUndo = this._areaUndo || [];
-      this._areaUndo.push(JSON.stringify(this._areas()));
+      this._areaUndo.push(JSON.stringify({ k: cfgKey, a: this._areas(cfgKey) }));
       if (this._areaUndo.length > 100) this._areaUndo.shift();
     }
     const clean = {};
@@ -1340,7 +1424,7 @@ class HaFloorPlanCardEditor extends HTMLElement {
         clean[o][r] = pts.map(([x, y]) => [Math.round(x * 10) / 10, Math.round(y * 10) / 10]);
       }
     }
-    const c = { ...this._config, room_areas: Object.keys(clean).length ? clean : undefined };
+    const c = { ...this._config, [cfgKey]: Object.keys(clean).length ? clean : undefined };
     this._emit(c);
     this._drawAreas();
   }
@@ -1351,11 +1435,16 @@ class HaFloorPlanCardEditor extends HTMLElement {
       det.className = "fp-area-ed";
       det.innerHTML = `<summary><ha-icon icon="mdi:vector-polygon"></ha-icon><span>Obszary świateł (rysowanie)</span></summary>
 <div class="fp-area-bar">
+  <select class="fp-a-set"><option value="">Ustawienia zwykłe (cały rok)</option><option value="swieta">Ustawienia świąt (1 XII – 6 I)</option></select>
   <select class="fp-a-orient"><option value="poziom">Poziomo (komputer)</option><option value="pion">Pionowo (telefon)</option><option value="szeroki">Szeroki (święta)</option></select>
+  <select class="fp-a-time"><option value="auto">Tło: teraz</option><option value="dzien">Tło: dzień</option><option value="noc">Tło: noc</option></select>
   <select class="fp-a-room"></select>
 </div>
 <div class="fp-area-help">Wybierz pokój i klikaj po kolei w jego rogi – linie łączą się same, a ostatni punkt łączy się z pierwszym.
 Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), żeby go usunąć. Przerywane prostokąty to obecne obszary domyślne.</div>
+<div class="fp-area-help fp-a-sethelp" hidden>Ustawienia świąt: świąteczne obrazki mają inne ramki, więc tu rysujesz osobno światła, bramę, drzwi i miejsca ikon
+(osobno pion = telefon i poziom = komputer). Działają tylko w święta; czego tu nie narysujesz, karta bierze z ustawień zwykłych.
+Bramę i drzwi obrysuj prostokątem (wystarczą 2 przeciwne rogi). Ikona: wybierz „Ikona: pokój” i kliknij, gdzie ma stać.</div>
 <div class="fp-area-stage"><img alt="" draggable="false"><svg viewBox="0 0 100 100" preserveAspectRatio="none"></svg><div class="fp-area-pts"></div></div>
 <div class="fp-area-bar">
   <button type="button" class="fp-a-undo">Cofnij</button>
@@ -1382,23 +1471,28 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
 .fp-area-pt.first { background: #4caf50; box-shadow: 0 0 0 1px #4caf50; }
 .fp-area-lbl { position: absolute; transform: translate(-50%, -50%); font: 600 11px/1.2 system-ui, sans-serif; color: #fff;
   background: rgba(0,0,0,.55); padding: 1px 5px; border-radius: 6px; white-space: nowrap; pointer-events: none; }
-.fp-area-lbl.sel { background: #ffb300; color: #000; }`;
+.fp-area-lbl.sel { background: #ffb300; color: #000; }
+.fp-area-ico { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; pointer-events: none;
+  border: 2px dashed rgba(255,255,255,.8); box-sizing: border-box; }
+.fp-area-ico.own { border: 2px solid #ffb300; background: rgba(255,179,0,.35); }
+.fp-area-ico.sel { box-shadow: 0 0 0 3px rgba(255,179,0,.6); }`;
       det.appendChild(st);
       this._areaEd = det;
       this.appendChild(det);
       const q = (sel) => det.querySelector(sel);
       this._aOrient = q(".fp-a-orient");
       this._aRoom = q(".fp-a-room");
-      for (const k of Object.keys(ROOMS)) {
-        const o = document.createElement("option");
-        o.value = k;
-        o.textContent = ROOMS[k].name;
-        this._aRoom.appendChild(o);
-      }
-      const oh = document.createElement("option");
-      oh.value = HOUSE_KEY;
-      oh.textContent = "Obrys domu (alarm)";
-      this._aRoom.appendChild(oh);
+      this._aSet = q(".fp-a-set");
+      this._aTime = q(".fp-a-time");
+      this._aSetHelp = q(".fp-a-sethelp");
+      this._aRectBtn = q(".fp-a-rect");
+      this._aClearBtn = q(".fp-a-clear");
+      // w święta edytor od razu otwiera się na ustawieniach świąt
+      const curK = resolveTheme(this._config || {}, this._hass);
+      if (curK && THEMES[curK] && SEASON_AREAS[THEMES[curK].season]) this._aSet.value = THEMES[curK].season;
+      this._aFillItems();
+      this._aSet.addEventListener("change", () => { this._aFillItems(); this._drawAreas(); });
+      this._aTime.addEventListener("change", () => this._drawAreas());
       this._aStage = q(".fp-area-stage");
       this._aImg = q(".fp-area-stage img");
       this._aSvg = q(".fp-area-stage svg");
@@ -1421,12 +1515,16 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
         const r = this._aRoom.value;
         const areas = this._areas();
         areas[o] = areas[o] || {};
-        areas[o][r] = [...(areas[o][r] || []), toPct(ev)];
+        if (r.startsWith(ICON_PREFIX)) areas[o][r] = [toPct(ev)]; // ikona: jeden punkt, klik = przestaw
+        else if (COVERS[r] && (areas[o][r] || []).length >= 4) areas[o][r] = [toPct(ev)]; // brama/drzwi: kolejny klik = od nowa
+        else areas[o][r] = [...(areas[o][r] || []), toPct(ev)];
         this._saveAreas(areas);
       });
       q(".fp-a-undo").addEventListener("click", () => {
         if (!this._areaUndo || !this._areaUndo.length) return;
-        this._saveAreas(JSON.parse(this._areaUndo.pop()), false);
+        const u = JSON.parse(this._areaUndo.pop());
+        if (u && typeof u === "object" && "k" in u && "a" in u) this._saveAreas(u.a, false, u.k);
+        else this._saveAreas(u, false, "room_areas");
       });
       q(".fp-a-clear").addEventListener("click", () => {
         const areas = this._areas();
@@ -1439,7 +1537,7 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
         const from = this._aOrient.value;
         const areas = this._areas();
         const src = areas[from] || {};
-        const rooms = Object.keys(src).filter((r) => src[r] && src[r].length >= 3);
+        const rooms = Object.keys(src).filter((r) => src[r] && src[r].length >= (r.startsWith(ICON_PREFIX) ? 1 : COVERS[r] ? 2 : 3));
         if (!rooms.length) { this._aInfo.textContent = "Najpierw narysuj obszary w tym układzie."; return; }
         const bbox = (key) => {
           const bs = Object.values(THEMES[key].rooms || {}).map((x) => x.light && x.light.box).filter(Boolean);
@@ -1448,7 +1546,8 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
         };
         const fk = this._areaThemeKey(from);
         const A = bbox(fk);
-        const targets = [...new Set(Object.values(THEMES).map((t) => t.orient))].filter((o) => o !== from);
+        const season = this._aSeason();
+        const targets = [...new Set(Object.values(THEMES).filter((t) => !season || t.season === season).map((t) => t.orient))].filter((o) => o !== from);
         const clash = targets.filter((o) => areas[o] && rooms.some((r) => areas[o][r] && areas[o][r].length));
         if (clash.length && !window.confirm(`W układzie ${clash.join(", ")} są już narysowane te pokoje. Nadpisać je?`)) return;
         for (const o of targets) {
@@ -1467,6 +1566,24 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
         const o = this._aOrient.value;
         const r = this._aRoom.value;
         const key = this._areaThemeKey(o);
+        if (r.startsWith(ICON_PREFIX)) return;
+        // święta: zacznij od tego, co jest teraz w ustawieniach zwykłych (narysowany obszar)
+        const normal = this._aSeason() && this._areas("room_areas")[o] && this._areas("room_areas")[o][r];
+        if (normal && normal.length >= 3) {
+          const areas = this._areas();
+          areas[o] = areas[o] || {};
+          areas[o][r] = normal.map((p) => [...p]);
+          this._saveAreas(areas);
+          return;
+        }
+        const cb = key && COVERS[r] && THEMES[key].covers && THEMES[key].covers[r] && THEMES[key].covers[r].open && THEMES[key].covers[r].open.box;
+        if (cb) {
+          const areas = this._areas();
+          areas[o] = areas[o] || {};
+          areas[o][r] = [[cb[0], cb[1]], [cb[0] + cb[2], cb[1]], [cb[0] + cb[2], cb[1] + cb[3]], [cb[0], cb[1] + cb[3]]];
+          this._saveAreas(areas);
+          return;
+        }
         if (r === HOUSE_KEY && key) {
           const d = defaultHouseOutline(THEMES[key]);
           if (!d) return;
@@ -1498,14 +1615,55 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
     const base = ((this._config && this._config.base_path) || SCRIPT_BASE).replace(/\/$/, "");
     const src = `${base}/themes/${key}/${th.bg}${ASSET_Q}`;
     if (this._aImg.getAttribute("src") !== src) this._aImg.src = src;
+    const season = this._aSeason();
+    if (this._aSetHelp) this._aSetHelp.hidden = !season;
+    if (this._aRectBtn) {
+      this._aRectBtn.hidden = sel.startsWith(ICON_PREFIX);
+      this._aRectBtn.textContent = season && !COVERS[sel] ? "Zacznij od obecnego" : "Zacznij od prostokąta";
+    }
+    if (this._aClearBtn) this._aClearBtn.textContent = sel.startsWith(ICON_PREFIX) ? "Usuń ustawioną ikonę" : COVERS[sel] ? "Usuń obszar" : "Usuń obszar pokoju";
     const areas = this._areas()[o] || {};
+    // w świętach to, czego nie ma w zestawie świątecznym, pokazujemy z ustawień zwykłych (przerywane, szare)
+    const normal = season ? (this._areas("room_areas")[o] || {}) : {};
     let svg = "";
     let labels = "";
+    // w świętach: brama/drzwi (prostokąty, niebieskie) i miejsca ikon (kropki)
+    if (season) {
+      const eff = themeWithSeasonAreas({ [SEASON_AREAS[season]]: { [o]: areas } }, th);
+      for (const ck of Object.keys(COVERS)) {
+        const tc = eff.covers && eff.covers[ck];
+        const b = tc && tc.open && tc.open.box;
+        const isSel = ck === sel;
+        const own = areas[ck] && areas[ck].length;
+        if (own && areas[ck].length < 2) {
+          svg += `<circle cx="${areas[ck][0][0]}" cy="${areas[ck][0][1]}" r=".6" fill="#29b6f6"/>`;
+        } else if (b) {
+          svg += `<rect x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}" fill="${isSel ? "rgba(41,182,246,.22)" : "none"}" stroke="${isSel ? "#29b6f6" : own ? "#4fc3f7" : "rgba(130,200,255,.6)"}" stroke-width="${isSel ? 2.2 : 1.3}" ${own ? "" : 'stroke-dasharray="5 4"'} vector-effect="non-scaling-stroke"/>`;
+          if (isSel || own) labels += `<div class="fp-area-lbl${isSel ? " sel" : ""}" style="left:${b[0] + b[2] / 2}%;top:${b[1] - 1.2}%">${COVERS[ck].name}</div>`;
+        }
+      }
+      for (const rk of Object.keys(ROOMS)) {
+        const tr = eff.rooms && eff.rooms[rk];
+        if (!tr) continue;
+        const ik = ICON_PREFIX + rk;
+        const poly = (areas[rk] && areas[rk].length >= 3 && areas[rk]) || (normal[rk] && normal[rk].length >= 3 && normal[rk]);
+        const [x, y] = tr.iconSet || (poly ? polyCentroid(poly) : tr.icon);
+        const isSel = ik === sel;
+        if (isSel || tr.iconSet) {
+          labels += `<div class="fp-area-ico${isSel ? " sel" : ""}${tr.iconSet ? " own" : ""}" style="left:${x}%;top:${y}%"></div>`;
+        }
+      }
+    }
     for (const [rk, def] of [...Object.entries(ROOMS), [HOUSE_KEY, { name: "Obrys domu" }]]) {
       const pts = areas[rk];
       const tr = th.rooms && th.rooms[rk];
       const isSel = rk === sel;
-      if (pts && pts.length) {
+      const np = normal[rk];
+      if (!(pts && pts.length) && np && np.length >= 3) {
+        svg += `<polygon points="${np.map((p) => p.join(",")).join(" ")}" fill="${isSel ? "rgba(255,193,7,.12)" : "none"}" stroke="${isSel ? "#ffc107" : "rgba(255,255,255,.55)"}" stroke-width="${isSel ? 2 : 1}" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`;
+        const [cx, cy] = polyCentroid(np);
+        labels += `<div class="fp-area-lbl${isSel ? " sel" : ""}" style="left:${cx}%;top:${cy}%">${def.name}</div>`;
+      } else if (pts && pts.length) {
         const P = pts.map((p) => p.join(",")).join(" ");
         svg += pts.length >= 3
           ? `<polygon points="${P}" fill="${isSel ? "rgba(255,193,7,.28)" : "rgba(76,175,80,.22)"}" stroke="${isSel ? "#ffc107" : "#66bb6a"}" stroke-width="${isSel ? 2.2 : 1.4}" vector-effect="non-scaling-stroke"/>`
@@ -1522,7 +1680,7 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
       // obrys domu (alarm): czerwony; przerywany = domyślny
       const isSel = sel === HOUSE_KEY;
       const hp = areas[HOUSE_KEY];
-      if (!(hp && hp.length)) {
+      if (!(hp && hp.length) && !(normal[HOUSE_KEY] && normal[HOUSE_KEY].length >= 3)) {
         const d = defaultHouseOutline(th);
         if (d) svg += `<polygon points="${d.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${isSel ? "#ff3b3b" : "rgba(255,80,80,.55)"}" stroke-width="${isSel ? 2 : 1}" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
       }
@@ -1530,6 +1688,8 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
     this._aSvg.innerHTML = svg;
     this._aPts.innerHTML = labels;
     const pts = areas[sel] || [];
+    // brama/drzwi: przeciągany prostokąt zaznaczenia
+    const isCover = !!COVERS[sel];
     pts.forEach((p, i) => {
       const d = document.createElement("div");
       d.className = i === 0 ? "fp-area-pt first" : "fp-area-pt";
@@ -1561,7 +1721,7 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
           live[o][sel][i] = last;
           const P = live[o][sel].map((q) => q.join(",")).join(" ");
           const shape = this._aSvg.querySelector('[stroke="#ffc107"]');
-          if (shape) shape.setAttribute("points", P);
+          if (shape && !isCover) shape.setAttribute("points", P);
         };
         const up = () => {
           d.removeEventListener("pointermove", move);
@@ -1581,9 +1741,17 @@ Przeciągnij punkt, żeby go przesunąć. Kliknij punkt dwa razy (albo prawym), 
       });
       this._aPts.appendChild(d);
     });
-    this._aInfo.textContent = pts.length
-      ? `${sel === HOUSE_KEY ? "Obrys domu (alarm)" : ROOMS[sel].name}: ${pts.length} pkt${pts.length < 3 ? " (potrzeba min. 3, żeby był obszar)" : " – zapisane"}. Motyw w tle: ${key}.`
-      : `${sel === HOUSE_KEY ? "Obrys domu (alarm)" : ROOMS[sel].name}: używa obszaru domyślnego (przerywany). Klikaj w rogi, żeby narysować własny. Motyw w tle: ${key}.`;
+    const nm = this._aItemName(sel);
+    const need = sel.startsWith(ICON_PREFIX) ? 1 : isCover ? 2 : 3;
+    const fromNormal = season && !pts.length && normal[sel] && normal[sel].length >= 3;
+    this._aInfo.textContent = sel.startsWith(ICON_PREFIX)
+      ? (pts.length ? `${nm}: ustawiona – zapisane (tylko święta). Kliknij gdzie indziej, żeby przestawić. Motyw w tle: ${key}.`
+        : `${nm}: miejsce domyślne (środek pokoju). Kliknij na planie, gdzie ma stać ikona. Motyw w tle: ${key}.`)
+      : pts.length
+      ? `${nm}: ${pts.length} pkt${pts.length < need ? ` (potrzeba min. ${need})` : " – zapisane"}${season ? " (tylko święta)" : ""}. Motyw w tle: ${key}.`
+      : fromNormal
+      ? `${nm}: w święta używa obszaru z ustawień zwykłych (przerywany). Klikaj w rogi, żeby narysować świąteczny, albo „Zacznij od obecnego”. Motyw w tle: ${key}.`
+      : `${nm}: używa obszaru domyślnego (przerywany). Klikaj w rogi, żeby narysować własny. Motyw w tle: ${key}.`;
   }
 
   async _render() {
