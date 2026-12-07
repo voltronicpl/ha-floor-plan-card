@@ -1,3 +1,5 @@
+<p align="center"><img src="logo.png" alt="Floor Plan Card" width="160"></p>
+
 # Floor Plan Card (mapa domu) dla Home Assistant
 
 Karta Lovelace z planem domu. Pokój świeci, kiedy jego światło jest włączone,
