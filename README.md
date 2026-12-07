@@ -98,7 +98,7 @@ Kamery przylegają do domu: przód i wejście dotykają dolnej ściany i są roz
 
 Zmienisz je w edytorze (sekcja „Kamery”) albo w YAML-u: `cameras: { przod: camera.x, tyl: false }`.
 Rozmiar ustawia `camera_size` (w % szerokości mapy, domyślnie 15, a w pionie 30).
-Klatki odświeżają się co `camera_refresh` sekund (domyślnie 3). Nowa klatka podmienia starą dopiero, gdy się cała załaduje, więc przy odświeżeniu karty nie ma czarnego okna. `camera_live: true` pokazuje obraz na żywo przez strumień HA (WebRTC/go2rtc), kosztem większego obciążenia telefonu.
+Klatki odświeżają się co `camera_refresh` sekund (domyślnie 1), w szerokości `camera_width` px (domyślnie 480, HA zmniejsza je po swojej stronie), i tylko gdy mapa jest widoczna. Nowa klatka podmienia starą dopiero, gdy się cała załaduje, więc przy odświeżeniu karty nie ma czarnego okna. `camera_live: true` pokazuje obraz na żywo przez strumień HA (WebRTC/go2rtc), kosztem większego obciążenia telefonu.
 
 ## Brama suwana na planie
 
@@ -240,7 +240,8 @@ Pełny przykład ze wszystkimi pokojami: [`examples/karta_hacs.yaml`](examples/k
 | `variant` | `1`, `2`, `3`: wymusza wariant motywu. Bez tego warianty zmieniają się codziennie. |
 | `cameras` | `{ przod, wejscie, tyl }`: encje `camera.*`, `false` chowa. |
 | `camera_size` | Szerokość podglądu kamery w % mapy. |
-| `camera_refresh` | Co ile sekund nowa klatka z kamery (domyślnie 3, min. 1). |
+| `camera_refresh` | Co ile sekund nowa klatka z kamery (domyślnie 1, min. 1). |
+| `camera_width` | Szerokość klatki z kamery w px (domyślnie 480; `0` = pełna rozdzielczość). |
 | `camera_live` | `true` = obraz na żywo przez strumień HA zamiast klatek. |
 | `open_states` | `{ brama: "open", drzwi1: "on" }`: stan oznaczający „otwarte”. |
 | `gate_action` | Brama wjazdowa (suwana): encja wywoływana po potwierdzeniu (`cover`/`button`/`switch`/`script`). |

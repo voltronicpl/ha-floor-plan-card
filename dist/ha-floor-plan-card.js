@@ -19,14 +19,15 @@
  * slide_gate: true      (rysunek bramy suwanej przy kamerze „przód”; false = ukryj)
  * gate_action: switch.sterownik_bramy  (co wywołać po „Tak”), gate_hold_ms: 1000
  * cameras: { przod, wejscie, tyl }   (encje camera.*, false = ukryj)
- * camera_refresh: 3      (co ile sekund nowa klatka z kamery; min. 1, domyślnie 3)
+ * camera_refresh: 1      (co ile sekund nowa klatka z kamery; min. 1, domyślnie 1)
+ * camera_width: 480     (szerokość klatki z kamery w px – mniejsza = lżej dla tabletu; 0 = pełna)
  * camera_live: false     (true = obraz na żywo przez strumień HA/WebRTC zamiast klatek)
  * show_empty_temp: false (true = „–” w pokojach bez czujnika temperatury)
  * winter_from_nov15: true (domyślnie; zima od 15 listopada, święta od 1 grudnia)
  * swieta_areas: { pion: {...}, poziom: {...} }  (osobne obszary świateł, bramy, drzwi i ikon na święta; edytor)
  */
 
-const CARD_VERSION = "1.9.3";
+const CARD_VERSION = "1.9.4";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
 // Święta mają osobny zestaw: swieta_areas: { poziom|pion|szeroki: { salon: [...], _dom: [...],
@@ -716,8 +717,7 @@ const BADGE_CSS = `
   -webkit-tap-highlight-color: transparent; }
 .fp-light { width: var(--fp-s); height: var(--fp-s); transform: translate(-50%, -50%); border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(18, 20, 26, 0.55); border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  background: rgba(18, 20, 26, 0.7); border: 1px solid rgba(255, 255, 255, 0.22);
   color: rgba(255, 255, 255, 0.72); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
   --mdc-icon-size: calc(var(--fp-s) * 0.58);
   transition: background 0.6s ease, color 0.6s ease, box-shadow 0.6s ease, border-color 0.6s ease; }
@@ -738,8 +738,8 @@ const BADGE_CSS = `
 .fp-light:hover { transform: translate(-50%, -50%) scale(1.08); }
 .fp-temp { transform: translate(-50%, -50%); display: flex; align-items: center; gap: 2px; white-space: nowrap;
   padding: calc(var(--fp-s) * 0.06) calc(var(--fp-s) * 0.22) calc(var(--fp-s) * 0.06) calc(var(--fp-s) * 0.1);
-  border-radius: 999px; background: rgba(18, 20, 26, 0.62); border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+  border-radius: 999px; background: rgba(18, 20, 26, 0.74); border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
   color: #fff; font: 600 calc(var(--fp-s) * 0.36) / 1.2 var(--paper-font-body1_-_font-family, system-ui, sans-serif);
   --mdc-icon-size: calc(var(--fp-s) * 0.4); }
 .fp-temp ha-icon { color: #9be59b; }
@@ -749,8 +749,8 @@ const BADGE_CSS = `
   touch-action: none; -webkit-touch-callout: none; transform: translate(-50%, -50%); overflow: hidden;
   width: calc(var(--fp-s) * 1.15); height: calc(var(--fp-s) * 1.15); border-radius: calc(var(--fp-s) * 0.28);
   display: flex; align-items: center; justify-content: center; color: #e6edf5;
-  background: rgba(18, 20, 26, 0.6); border: 1px solid rgba(255, 255, 255, 0.25);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  background: rgba(18, 20, 26, 0.72); border: 1px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
   --mdc-icon-size: calc(var(--fp-s) * 0.7); transition: background 0.4s ease, color 0.4s ease; }
 .fp-gate.open { background: rgba(196, 64, 48, 0.85); border-color: rgba(255, 160, 140, 0.9); color: #fff; }
 .fp-gate.na { opacity: 0.5; }
@@ -791,8 +791,7 @@ const BADGE_CSS = `
 @keyframes fp-blink { to { visibility: hidden; } }
 .fp-sg-label { margin-top: 2px; display: flex; align-items: center; gap: 5px; white-space: nowrap;
   padding: calc(var(--fp-s) * 0.1) calc(var(--fp-s) * 0.34); gap: calc(var(--fp-s) * 0.18); border-radius: 999px;
-  background: rgba(18, 20, 26, 0.75); border: 1px solid rgba(255, 255, 255, 0.2); color: #fff;
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  background: rgba(18, 20, 26, 0.82); border: 1px solid rgba(255, 255, 255, 0.2); color: #fff;
   font: 700 calc(var(--fp-s) * 0.44) / 1.25 var(--paper-font-body1_-_font-family, system-ui, sans-serif); }
 .fp-sg-label i { flex: none; width: 0.85em; height: 0.85em; border-radius: 50%; background: #3ecf6e;
   box-shadow: 0 0 8px 1px #3ecf6e; }
@@ -1804,8 +1803,13 @@ class HaFloorPlanCard extends HTMLElement {
     if (!this._timer) this._timer = setInterval(() => this._refresh(), 60000);
     // kamery odświeżają się także, gdy w HA nic się nie zmienia
     if (!this._camTimer) {
-      const every = Math.max(1, Number(this._config && this._config.camera_refresh) || 3) * 1000;
-      this._camTimer = setInterval(() => this._updateLayers(), every);
+      const every = Math.max(1, Number(this._config && this._config.camera_refresh) || 1) * 1000;
+      this._camTimer = setInterval(() => this._updateLayers(true), every);
+    }
+    // kamery pobierają klatki tylko, gdy mapa jest na ekranie
+    if (!this._io && window.IntersectionObserver) {
+      this._io = new IntersectionObserver((en) => { this._inView = en.some((e) => e.isIntersecting); });
+      this._io.observe(this);
     }
   }
 
@@ -1813,6 +1817,9 @@ class HaFloorPlanCard extends HTMLElement {
     if (this._onResize) window.removeEventListener("resize", this._onResize);
     if (this._timer) { clearInterval(this._timer); this._timer = null; }
     if (this._camTimer) { clearInterval(this._camTimer); this._camTimer = null; }
+    if (this._io) { this._io.disconnect(); this._io = null; this._inView = undefined; }
+    if (this._stageRO) { this._stageRO.disconnect(); this._stageRO = null; }
+    if (this._cornerRO) { this._cornerRO.disconnect(); this._cornerRO = null; }
     if (this._popupClose && this._popup) this._popupClose();
     if (this._wx && this._wx.raf) { cancelAnimationFrame(this._wx.raf); this._wx.raf = 0; this._wx.kind = null; }
   }
@@ -1880,11 +1887,12 @@ class HaFloorPlanCard extends HTMLElement {
       stage = document.createElement("div");
       stage.className = "fp-stage";
       Object.assign(stage.style, { position: "relative", width: "100%", height: `calc${H}`, overflow: "hidden" });
-      const blur = document.createElement("div");
-      Object.assign(blur.style, { position: "absolute", inset: "-80px", background: `center / cover no-repeat url("${cfg.image}")`,
-        filter: "blur(40px) brightness(0.6) saturate(0.8)", pointerEvents: "none" });
-      stage.appendChild(blur);
       if (this._config.fullscreen_fit === "contain") {
+        // rozmyte tło tylko tu: w trybie stretch mapa i tak zakrywa całą scenę (zbędna warstwa na GPU)
+        const blur = document.createElement("div");
+        Object.assign(blur.style, { position: "absolute", inset: "-80px", background: `center / cover no-repeat url("${cfg.image}")`,
+          filter: "blur(40px) brightness(0.6) saturate(0.8)", pointerEvents: "none" });
+        stage.appendChild(blur);
         Object.assign(wrap.style, { position: "absolute", inset: "0", margin: "auto", aspectRatio: String(aspect), height: "auto",
           width: `min(max(100%, ${H} * ${aspect}), ${zoom} * min(100%, ${H} * ${aspect}))` });
       } else {
@@ -1934,7 +1942,8 @@ class HaFloorPlanCard extends HTMLElement {
       if (l.poly) {
         // narysowany obszar: rozjaśniona kopia tła + ciepła plama, obie przycięte do wielokąta
         const box = document.createElement("div");
-        Object.assign(box.style, { position: "absolute", inset: "0", opacity: "0", transition: "opacity 0.6s ease",
+        Object.assign(box.style, { position: "absolute", inset: "0", opacity: "0", visibility: "hidden",
+          transition: "opacity 0.6s ease, visibility 0.6s",
           clipPath: polyCss(l.poly), webkitClipPath: polyCss(l.poly) });
         const img = document.createElement("img");
         img.src = l.bg;
@@ -1959,7 +1968,8 @@ class HaFloorPlanCard extends HTMLElement {
         width: `${l.box[2]}%`,
         height: `${l.box[3]}%`,
         opacity: "0",
-        transition: "opacity 0.6s ease",
+        visibility: "hidden", // zgaszona warstwa nie jest malowana (mniej pamięci GPU na tablecie)
+        transition: "opacity 0.6s ease, visibility 0.6s",
       });
       const img = document.createElement("img");
       img.src = l.src;
@@ -2523,13 +2533,18 @@ class HaFloorPlanCard extends HTMLElement {
     this._placeConfirm(wrap, dlg.querySelector(".fp-confirm-box"), al.plq);
   }
 
-  _updateLayers() {
-    try { this._updateWeather(); } catch (e) { console.error("ha-floor-plan-card pogoda:", e); }
-    try { this._updateAlarm(); } catch (e) { console.error("ha-floor-plan-card alarm:", e); }
-    if (this._layers) {
+  _updateLayers(camsOnly) {
+    if (!camsOnly) {
+      try { this._updateWeather(); } catch (e) { console.error("ha-floor-plan-card pogoda:", e); }
+      try { this._updateAlarm(); } catch (e) { console.error("ha-floor-plan-card alarm:", e); }
+    }
+    if (this._layers && !camsOnly) {
       for (const l of this._layers) {
         const op = layerOn(l, this._hass) ? "1" : "0";
-        if (l.img.style.opacity !== op) l.img.style.opacity = op;
+        if (l.img.style.opacity !== op) {
+          l.img.style.opacity = op;
+          l.img.style.visibility = op === "1" ? "visible" : "hidden";
+        }
       }
     }
     if (!this._badges) return;
@@ -2537,6 +2552,7 @@ class HaFloorPlanCard extends HTMLElement {
     const now = Date.now();
     for (const b of this._badges) {
       if (b.kind === "area") continue;
+      if (camsOnly && b.kind !== "camera") continue;
       const st = b.entity ? states[b.entity] : null;
       if (b.kind === "slidegate") {
         const sv = st ? String(st.state).toLowerCase() : "";
@@ -2579,22 +2595,26 @@ class HaFloorPlanCard extends HTMLElement {
         const img = b.el.querySelector("img");
         const hasFrame = !!(img && img.getAttribute("src") && img.naturalWidth);
         b.el.classList.toggle("na", !hasFrame && (!pic || st.state === "unavailable"));
-        const every = Math.max(1, Number(this._config.camera_refresh) || 3) * 1000;
+        const every = Math.max(1, Number(this._config.camera_refresh) || 1) * 1000;
         const busy = this._camBusy || (this._camBusy = {});
-        if (pic && img && !document.hidden && (!busy[b.entity] || now - busy[b.entity] > 15000)
+        // nowa klatka dopiero, gdy poprzednia doszła (albo po 10 s, gdy utknęła), i tylko gdy mapa jest widoczna
+        if (pic && img && !document.hidden && this._inView !== false && (!busy[b.entity] || now - busy[b.entity] > 10000)
           && (!b._t || now - b._t >= every - 200 || b._pic !== pic || !hasFrame)) {
           b._t = now;
           b._pic = pic;
           busy[b.entity] = now;
           const url = this._hass.hassUrl ? this._hass.hassUrl(pic) : pic;
-          const src = `${url}${url.includes("?") ? "&" : "?"}_t=${now}`;
+          // HA zmniejsza klatkę po swojej stronie (camera_proxy ?width=): kilkadziesiąt razy mniej pamięci niż pełne 2K/4K
+          const cw = this._config.camera_width === 0 ? 0 : Math.max(120, Number(this._config.camera_width) || 480);
+          const src = `${url}${url.includes("?") ? "&" : "?"}${cw ? `width=${cw}&` : ""}_t=${now}`;
           const pre = new Image();
+          const drop = () => { pre.onload = pre.onerror = null; pre.removeAttribute("src"); };
           pre.onload = () => {
             busy[b.entity] = 0;
-            const show = () => { img.src = src; b.el.classList.remove("na"); };
+            const show = () => { img.src = src; b.el.classList.remove("na"); drop(); };
             if (pre.decode) pre.decode().then(show, show); else show();
           };
-          pre.onerror = () => { busy[b.entity] = 0; };
+          pre.onerror = () => { busy[b.entity] = 0; drop(); };
           pre.src = src;
         }
         continue;
