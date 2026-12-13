@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22345a"/>
+      <stop offset="1" stop-color="#0f1a33"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.55" r="0.5">
+      <stop offset="0" stop-color="#ffb347" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffb347" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="room" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffcf7a"/>
+      <stop offset="1" stop-color="#f08a24"/>
+    </linearGradient>
+    <linearGradient id="pin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4fc3f7"/>
+      <stop offset="1" stop-color="#0288d1"/>
+    </linearGradient>
+    <filter id="sh" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="110" fill="url(#bg)"/>
+  <ellipse cx="256" cy="300" rx="230" ry="170" fill="url(#glow)"/>
+  <!-- rzut domu -->
+  <g filter="url(#sh)">
+    <rect x="76" y="186" width="360" height="220" rx="14" fill="#16233f"/>
+    <!-- pokoje -->
+    <rect x="92" y="202" width="96" height="188" rx="6" fill="#2c3d63"/>
+    <rect x="200" y="202" width="128" height="100" rx="6" fill="url(#room)"/>
+    <rect x="340" y="202" width="80" height="100" rx="6" fill="#2c3d63"/>
+    <rect x="200" y="314" width="64" height="76" rx="6" fill="#2c3d63"/>
+    <rect x="276" y="314" width="144" height="76" rx="6" fill="url(#room)"/>
+    <!-- drzwi -->
+    <rect x="186" y="250" width="16" height="22" fill="#16233f"/>
+    <rect x="300" y="300" width="22" height="16" fill="#16233f"/>
+    <rect x="326" y="240" width="16" height="22" fill="#16233f"/>
+    <!-- auto w garazu -->
+    <rect x="114" y="250" width="52" height="92" rx="18" fill="#4fc3f7" opacity="0.55"/>
+  </g>
+  <!-- pinezka -->
+  <g filter="url(#sh)">
+    <path d="M256 54c-48 0-86 37-86 84 0 62 86 150 86 150s86-88 86-150c0-47-38-84-86-84z" fill="url(#pin)"/>
+    <path d="M256 104 l-40 34 h11 v34 h58 v-34 h11 z" fill="#ffffff"/>
+    <rect x="248" y="148" width="16" height="24" fill="url(#pin)"/>
+  </g>
+</svg>
