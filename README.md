@@ -192,6 +192,43 @@ Jeśli po aktualizacji telefon dalej pokazuje błąd albo starą wersję, w apli
 **Ustawienia → Aplikacja towarzysząca → Debugowanie → Wyczyść pamięć podręczną frontendu** i otwórz ją ponownie.
 Gdy coś pójdzie nie tak, karta pokaże komunikat błędu zamiast pustego miejsca.
 
+## Uczenie bram (osobna karta, pod telefon)
+
+Od 1.9.8 w tym samym pliku jest druga karta: `custom:ha-gate-learn-card`. Nie trzeba dodawać
+żadnego nowego zasobu, wystarczy Update i Ctrl+F5. Najlepiej wstawić ją na osobnej stronie dashboardu.
+
+```yaml
+type: custom:ha-gate-learn-card
+```
+
+- Brama wjazdowa, brama garażowa i furtka: przyciski **Zamknięta – zapisz wzorzec** i **Otwarta – zapisz wzorzec**.
+  Klik woła `pyscript.brama_capture` (`zone`: brama | garaz | furtka, `state`: closed | open),
+  a po 2 s `pyscript.brama_check`. Wynik „Zapisano” na zielono albo błąd na czerwono.
+- Licznik wzorców z atrybutów `wzorce_*` encji `binary_sensor.brama|garaz|furtka` (lista, liczba albo obiekt).
+- Podgląd 3 kamer (te same encje co na mapie, klatka 480 px co 1 s, tylko gdy karta jest widoczna). Klik w obraz = szczegóły kamery.
+- Przy każdej kamerze przycisk światła. Encję wybierasz w edytorze; puste pole = karta szuka sama
+  `light.<kamera>_floodlight/spotlight/...`, a gdy nic nie znajdzie, przycisku nie ma.
+
+Pełne opcje:
+
+```yaml
+type: custom:ha-gate-learn-card
+title: Uczenie bram
+zones:                 # encje z atrybutami wzorce_* (domyślnie binary_sensor.<strefa>; false = ukryj)
+  brama: binary_sensor.brama
+  garaz: binary_sensor.garaz
+  furtka: binary_sensor.furtka
+cameras:               # domyślnie jak w karcie mapy; false = ukryj
+  przod: camera.dwor_przod
+  wejscie: camera.zewnatrz_niska_rozdzielczosc
+  tyl: camera.dwor_tyl_lewy
+camera_lights:         # światło przy kamerze (light/switch/input_boolean); false = bez przycisku
+  przod: light.dwor_przod_floodlight
+camera_refresh: 1
+camera_width: 480
+check_delay: 2         # sekundy między zapisem a przeliczeniem
+```
+
 ## Instalacja ręczna
 
 1. Skopiuj zawartość `dist/` do `/config/www/mapa/`.

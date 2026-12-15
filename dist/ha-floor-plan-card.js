@@ -27,7 +27,7 @@
  * swieta_areas: { pion: {...}, poziom: {...} }  (osobne obszary świateł, bramy, drzwi i ikon na święta; edytor)
  */
 
-const CARD_VERSION = "1.9.7";
+const CARD_VERSION = "1.9.8";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
 // Święta mają osobny zestaw: swieta_areas: { poziom|pion|szeroki: { salon: [...], _dom: [...],
@@ -3109,11 +3109,367 @@ class HaFloorPlanCard extends HTMLElement {
 
 if (!customElements.get("ha-floor-plan-card")) customElements.define("ha-floor-plan-card", HaFloorPlanCard);
 
+// =====================================================================================
+// custom:ha-gate-learn-card – osobna karta (np. na osobnej stronie, pod telefon):
+// uczenie bram z kamer (pyscript.brama_capture / brama_check) + podgląd 3 kamer
+// z przyciskiem światła przy każdej kamerze.
+//
+// type: custom:ha-gate-learn-card
+// zones: { brama: binary_sensor.brama, garaz: binary_sensor.garaz, furtka: binary_sensor.furtka }  (licznik wzorców)
+// cameras: { przod, wejscie, tyl }          (jak w karcie mapy; false = ukryj kamerę)
+// camera_lights: { przod: light.xxx, ... }  (światło kamery; puste = karta szuka light.<kamera>_floodlight/spotlight/…)
+// camera_refresh: 1, camera_width: 480      (jak w karcie mapy)
+// check_delay: 2                            (sekundy między brama_capture a brama_check)
+// =====================================================================================
+const GL_ZONES = [["brama", "Brama wjazdowa", "mdi:gate"], ["garaz", "Brama garażowa", "mdi:garage"], ["furtka", "Furtka", "mdi:gate-open"]];
+
+// liczba wzorców z atrybutu: lista, liczba, napis "a,b,c" albo obiekt
+function glCount(v) {
+  if (Array.isArray(v)) return v.length;
+  if (typeof v === "number") return isFinite(v) ? v : 0;
+  if (typeof v === "string") { const s = v.trim(); if (!s) return 0; if (/^\d+$/.test(s)) return Number(s); return s.split(",").filter((x) => x.trim()).length; }
+  if (v && typeof v === "object") {
+    if (typeof v.count === "number") return v.count;
+    return Object.values(v).reduce((n, x) => n + (Array.isArray(x) || typeof x === "number" ? glCount(x) : 1), 0);
+  }
+  return 0;
+}
+
+// automatyczne światło kamery: light.<obiekt_kamery>_* z floodlight/spotlight/swiatlo/light w nazwie (bez diody statusu)
+function glAutoLight(states, camEntity) {
+  if (!camEntity || !states) return null;
+  const obj = camEntity.split(".")[1];
+  if (!obj) return null;
+  const re = /(flood|spot|swiatl|światł|reflektor|lamp|_light)/i;
+  const bad = /(status|led|indicator|ir_|infra)/i;
+  const cands = Object.keys(states).filter((id) => {
+    const [d, o] = id.split(".");
+    return (d === "light" || d === "switch") && o.startsWith(obj + "_") && re.test(o) && !bad.test(o);
+  });
+  cands.sort((a, b) => (a.startsWith("light.") ? 0 : 1) - (b.startsWith("light.") ? 0 : 1) || a.length - b.length);
+  return cands[0] || null;
+}
+
+class HaGateLearnCard extends HTMLElement {
+  static getConfigElement() { return document.createElement("ha-gate-learn-card-editor"); }
+  static getStubConfig() { return {}; }
+
+  setConfig(config) {
+    this._config = { ...(config || {}) };
+    this._built = false;
+    if (this._hass) this._build();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._built) this._build();
+    this._update();
+  }
+
+  connectedCallback() {
+    if (!this._timer) this._timer = setInterval(() => this._tickCams(), 500);
+    if (!this._io && "IntersectionObserver" in window) {
+      this._io = new IntersectionObserver((en) => { this._inView = en.some((e) => e.isIntersecting); if (this._inView) this._tickCams(); });
+      this._io.observe(this);
+    }
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer); this._timer = null;
+    if (this._io) { this._io.disconnect(); this._io = null; }
+  }
+
+  _zoneEntity(zone) {
+    const z = (this._config.zones || {})[zone];
+    return z || `binary_sensor.${zone}`;
+  }
+
+  _cams() {
+    const c = { ...DEFAULT_CAMERAS, ...(this._config.cameras || {}) };
+    return Object.keys(CAMERAS).filter((k) => c[k]).map((k) => ({ key: k, entity: c[k] }));
+  }
+
+  _lightFor(key, camEntity) {
+    const l = (this._config.camera_lights || {})[key];
+    if (l === false) return null;
+    return l || glAutoLight(this._hass && this._hass.states, camEntity);
+  }
+
+  _build() {
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    const root = this.shadowRoot;
+    root.innerHTML = `<style>
+:host { display: block; }
+ha-card { padding: 12px; }
+h2 { font-size: 18px; font-weight: 500; margin: 4px 4px 10px; display: flex; align-items: center; gap: 8px; }
+.info { font-size: 13px; color: var(--secondary-text-color); margin: 0 4px 10px; }
+.zones { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.zone { border: 1px solid var(--divider-color, #444); border-radius: 12px; padding: 10px; }
+.zname { display: flex; align-items: center; gap: 8px; font-weight: 500; font-size: 16px; }
+.zstate { margin-left: auto; font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--secondary-background-color, #333); }
+.zstate.open { background: #c62828; color: #fff; } .zstate.closed { background: #2e7d32; color: #fff; }
+.btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+button { font: inherit; font-size: 14px; border: none; border-radius: 10px; padding: 12px 8px; min-height: 48px; cursor: pointer;
+  color: #fff; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+button:disabled { opacity: .5; cursor: default; }
+button.closed { background: #2e7d32; } button.open { background: #c62828; }
+.msg { font-size: 13px; margin-top: 8px; min-height: 1em; }
+.msg.ok { color: var(--success-color, #43a047); } .msg.err { color: var(--error-color, #e53935); font-weight: 500; }
+.count { font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
+.cams { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin-top: 16px; }
+.cam { position: relative; border-radius: 12px; overflow: hidden; background: #111; aspect-ratio: 16 / 9; }
+.cam img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: pointer; }
+.cam .cname { position: absolute; left: 8px; top: 8px; font-size: 12px; color: #fff; background: rgba(0,0,0,.55); padding: 2px 8px; border-radius: 8px; }
+.cam .na { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: #aaa; font-size: 13px; }
+.cam.na .na { display: flex; }
+.cam .lbtn { position: absolute; right: 8px; bottom: 8px; min-height: 44px; padding: 8px 12px; display: flex; align-items: center; gap: 6px;
+  background: rgba(0,0,0,.6); border: 1px solid rgba(255,255,255,.3); }
+.cam .lbtn.on { background: #f9a825; color: #000; border-color: #f9a825; }
+.cam .lbtn.unav { opacity: .5; }
+.cam .lbtn[hidden] { display: none; }
+.ver { font-size: 10px; color: var(--secondary-text-color); text-align: right; margin-top: 8px; opacity: .6; }
+@media (max-width: 420px) { ha-card { padding: 8px; } button { font-size: 13px; } }
+</style>
+<ha-card><h2><ha-icon icon="mdi:school-outline"></ha-icon><span></span></h2>
+<div class="info">Ustaw bramę w danym stanie, poczekaj, aż kamera stoi w swojej pozycji, i kliknij. Każdy klik dopisuje nowy wzorzec, nic nie kasuje.</div>
+<div class="zones"></div><div class="cams"></div><div class="ver">Uczenie bram v${CARD_VERSION}</div></ha-card>`;
+    root.querySelector("h2 span").textContent = this._config.title || "Uczenie bram";
+    const zones = root.querySelector(".zones");
+    this._zoneEls = {};
+    for (const [zone, name, icon] of GL_ZONES) {
+      if ((this._config.zones || {})[zone] === false) continue;
+      const el = document.createElement("div");
+      el.className = "zone";
+      el.innerHTML = `<div class="zname"><ha-icon icon="${icon}"></ha-icon><span></span><span class="zstate"></span></div>
+<div class="btns"><button type="button" class="closed" data-state="closed">Zamknięta – zapisz wzorzec</button>
+<button type="button" class="open" data-state="open">Otwarta – zapisz wzorzec</button></div>
+<div class="msg"></div><div class="count"></div>`;
+      el.querySelector(".zname span").textContent = name;
+      for (const b of el.querySelectorAll("button")) b.addEventListener("click", () => this._learn(zone, b.dataset.state, el));
+      zones.appendChild(el);
+      this._zoneEls[zone] = el;
+    }
+    const cams = root.querySelector(".cams");
+    this._camEls = [];
+    for (const c of this._cams()) {
+      const el = document.createElement("div");
+      el.className = "cam na";
+      el.innerHTML = `<img alt=""><div class="na">brak obrazu</div><div class="cname"></div>
+<button type="button" class="lbtn" hidden><ha-icon icon="mdi:lightbulb-outline"></ha-icon><span>Światło</span></button>`;
+      el.querySelector(".cname").textContent = (CAMERAS[c.key] && CAMERAS[c.key].name) || c.entity;
+      el.querySelector("img").addEventListener("click", () => this._moreInfo(c.entity));
+      el.querySelector(".lbtn").addEventListener("click", () => this._toggleLight(c));
+      cams.appendChild(el);
+      this._camEls.push({ ...c, el, img: el.querySelector("img"), btn: el.querySelector(".lbtn") });
+    }
+    this._built = true;
+  }
+
+  async _learn(zone, state, el) {
+    if (!this._hass) return;
+    const btns = el.querySelectorAll("button");
+    const msg = el.querySelector(".msg");
+    btns.forEach((x) => { x.disabled = true; });
+    msg.className = "msg";
+    msg.textContent = "Zapisuję wzorzec…";
+    try {
+      await this._hass.callService("pyscript", "brama_capture", { zone, state });
+      msg.textContent = "Zapisano, przeliczam…";
+      const delay = Math.max(0, Number(this._config.check_delay ?? 2)) * 1000;
+      await new Promise((r) => setTimeout(r, delay));
+      await this._hass.callService("pyscript", "brama_check", { zone });
+      msg.className = "msg ok";
+      msg.textContent = `Zapisano wzorzec „${state === "open" ? "otwarta" : "zamknięta"}” (${new Date().toLocaleTimeString()})`;
+    } catch (e) {
+      msg.className = "msg err";
+      msg.textContent = `Błąd: ${(e && (e.message || e.code)) || e}`;
+    }
+    btns.forEach((x) => { x.disabled = false; });
+    this._update();
+  }
+
+  _moreInfo(entityId) {
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+  async _toggleLight(c) {
+    const id = this._lightFor(c.key, c.entity);
+    if (!id || !this._hass) return;
+    const d = id.split(".")[0];
+    const st = this._hass.states[id];
+    try {
+      if (["light", "switch", "input_boolean", "fan"].includes(d)) await this._hass.callService(d, "toggle", { entity_id: id });
+      else if (st && st.state === "on") await this._hass.callService("homeassistant", "turn_off", { entity_id: id });
+      else await this._hass.callService("homeassistant", "turn_on", { entity_id: id });
+    } catch (e) {
+      c.btn.querySelector("span").textContent = "Błąd";
+    }
+  }
+
+  _update() {
+    if (!this._built || !this._hass) return;
+    const states = this._hass.states || {};
+    for (const [zone, el] of Object.entries(this._zoneEls || {})) {
+      const id = this._zoneEntity(zone);
+      const st = states[id];
+      const zs = el.querySelector(".zstate");
+      const cnt = el.querySelector(".count");
+      if (!st) {
+        zs.className = "zstate"; zs.textContent = "brak encji";
+        cnt.textContent = `${id} – nie ma takiej encji, licznik wzorców nieznany`;
+        continue;
+      }
+      const s = String(st.state).toLowerCase();
+      const open = ["on", "open", "opening", "otwarta"].includes(s);
+      const closed = ["off", "closed", "closing", "zamknieta", "zamknięta"].includes(s);
+      zs.className = `zstate${open ? " open" : closed ? " closed" : ""}`;
+      zs.textContent = open ? "otwarta" : closed ? "zamknięta" : st.state;
+      const a = st.attributes || {};
+      const parts = [];
+      for (const k of Object.keys(a).sort()) {
+        if (!k.startsWith("wzorce")) continue;
+        const nm = k.replace(/^wzorce_?/, "") || "razem";
+        parts.push(`${nm === "open" ? "otwarta" : nm === "closed" ? "zamknięta" : nm}: ${glCount(a[k])}`);
+      }
+      cnt.textContent = parts.length ? `Wzorce – ${parts.join(", ")}${a.pewny === false ? " · niepewny" : ""}` : "brak atrybutów wzorce_*";
+    }
+    for (const c of this._camEls || []) {
+      const id = this._lightFor(c.key, c.entity);
+      c.btn.hidden = !id;
+      if (!id) continue;
+      const st = states[id];
+      const on = !!st && st.state === "on";
+      c.btn.classList.toggle("on", on);
+      c.btn.classList.toggle("unav", !st || st.state === "unavailable");
+      c.btn.title = id;
+      c.btn.querySelector("ha-icon").setAttribute("icon", on ? "mdi:lightbulb-on" : "mdi:lightbulb-outline");
+      c.btn.querySelector("span").textContent = on ? "Światło wł." : "Światło wył.";
+    }
+    this._tickCams();
+  }
+
+  // klatki jak w karcie mapy: co camera_refresh s, camera_width 480, tylko gdy karta widoczna, podmiana po załadowaniu
+  _tickCams() {
+    if (!this._hass || !this._camEls || document.hidden || this._inView === false) return;
+    const now = Date.now();
+    const every = Math.max(1, Number(this._config.camera_refresh) || 1) * 1000;
+    const cw = this._config.camera_width === 0 ? 0 : Math.max(120, Number(this._config.camera_width) || 480);
+    for (const c of this._camEls) {
+      const st = this._hass.states[c.entity];
+      const pic = st && st.attributes && st.attributes.entity_picture;
+      const hasFrame = !!(c.img.getAttribute("src") && c.img.naturalWidth);
+      c.el.classList.toggle("na", !hasFrame && (!pic || st.state === "unavailable"));
+      if (!pic || (c._busy && now - c._busy < 10000)) continue;
+      if (c._t && now - c._t < every - 200 && c._pic === pic && hasFrame) continue;
+      c._t = now; c._pic = pic; c._busy = now;
+      const url = this._hass.hassUrl ? this._hass.hassUrl(pic) : pic;
+      const src = `${url}${url.includes("?") ? "&" : "?"}${cw ? `width=${cw}&` : ""}_t=${now}`;
+      const pre = new Image();
+      const drop = () => { pre.onload = pre.onerror = null; pre.removeAttribute("src"); };
+      pre.onload = () => {
+        c._busy = 0;
+        const show = () => { c.img.src = src; c.el.classList.remove("na"); drop(); };
+        if (pre.decode) pre.decode().then(show, show); else show();
+      };
+      pre.onerror = () => { c._busy = 0; drop(); };
+      pre.src = src;
+    }
+  }
+
+  getCardSize() { return 8; }
+  getGridOptions() { return { columns: "full", rows: "auto" }; }
+}
+
+// Edytor wizualny: encje bram (licznik), kamery i światła kamer
+class HaGateLearnCardEditor extends HTMLElement {
+  setConfig(config) { this._config = { ...(config || {}) }; this._render(); }
+  set hass(hass) { this._hass = hass; if (this._form) this._form.hass = hass; else this._render(); }
+
+  _data() {
+    const c = this._config || {};
+    const d = { title: c.title || "", camera_refresh: c.camera_refresh ?? 1, camera_width: c.camera_width ?? 480, check_delay: c.check_delay ?? 2 };
+    for (const [z] of GL_ZONES) d[`zone_${z}`] = (c.zones || {})[z] || "";
+    const cams = { ...DEFAULT_CAMERAS, ...(c.cameras || {}) };
+    for (const k of Object.keys(CAMERAS)) {
+      d[`cam_${k}`] = cams[k] || "";
+      d[`light_${k}`] = (c.camera_lights || {})[k] || "";
+    }
+    return d;
+  }
+
+  _schema() {
+    const s = [{ name: "title", selector: { text: {} } }];
+    for (const [z] of GL_ZONES) s.push({ name: `zone_${z}`, selector: { entity: {} } });
+    for (const k of Object.keys(CAMERAS)) {
+      s.push({ name: `cam_${k}`, selector: { entity: { domain: "camera" } } });
+      s.push({ name: `light_${k}`, selector: { entity: { domain: ["light", "switch", "input_boolean"] } } });
+    }
+    s.push({ type: "grid", name: "", schema: [
+      { name: "camera_refresh", selector: { number: { min: 1, max: 60, mode: "box", unit_of_measurement: "s" } } },
+      { name: "camera_width", selector: { number: { min: 0, max: 3840, step: 10, mode: "box", unit_of_measurement: "px" } } },
+      { name: "check_delay", selector: { number: { min: 0, max: 30, mode: "box", unit_of_measurement: "s" } } },
+    ] });
+    return s;
+  }
+
+  _label(s) {
+    const n = s.name;
+    const zn = Object.fromEntries(GL_ZONES.map(([z, name]) => [z, name]));
+    if (n === "title") return "Tytuł karty";
+    if (n.startsWith("zone_")) return `${zn[n.slice(5)]} – encja z wzorcami (puste = binary_sensor.${n.slice(5)})`;
+    if (n.startsWith("cam_")) return CAMERAS[n.slice(4)].name;
+    if (n.startsWith("light_")) return `Światło: ${CAMERAS[n.slice(6)].name} (puste = szukaj samo, brak = bez przycisku)`;
+    return { camera_refresh: "Odświeżanie kamer", camera_width: "Szerokość klatki (0 = pełna)", check_delay: "Przerwa przed przeliczeniem" }[n] || n;
+  }
+
+  _render() {
+    if (!this._hass) return;
+    if (!this._form) {
+      this._form = document.createElement("ha-form");
+      this._form.computeLabel = (s) => this._label(s);
+      this._form.addEventListener("value-changed", (ev) => this._changed(ev.detail.value));
+      this.appendChild(this._form);
+    }
+    this._form.hass = this._hass;
+    this._form.schema = this._schema();
+    this._form.data = this._data();
+  }
+
+  _changed(v) {
+    const c = { ...this._config };
+    const set = (k, val) => { if (val === "" || val === undefined || val === null) delete c[k]; else c[k] = val; };
+    set("title", v.title);
+    set("camera_refresh", v.camera_refresh === 1 ? undefined : v.camera_refresh);
+    set("camera_width", v.camera_width === 480 ? undefined : v.camera_width);
+    set("check_delay", v.check_delay === 2 ? undefined : v.check_delay);
+    const zones = {}; for (const [z] of GL_ZONES) if (v[`zone_${z}`]) zones[z] = v[`zone_${z}`];
+    const cams = {}; const lights = {};
+    for (const k of Object.keys(CAMERAS)) {
+      if (!v[`cam_${k}`]) cams[k] = false; // puste pole = ukryj kamerę
+      else if (v[`cam_${k}`] !== DEFAULT_CAMERAS[k]) cams[k] = v[`cam_${k}`];
+      if (v[`light_${k}`]) lights[k] = v[`light_${k}`];
+    }
+    set("zones", Object.keys(zones).length ? zones : undefined);
+    set("cameras", Object.keys(cams).length ? cams : undefined);
+    set("camera_lights", Object.keys(lights).length ? lights : undefined);
+    this._config = c;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: c }, bubbles: true, composed: true }));
+  }
+}
+
+if (!customElements.get("ha-gate-learn-card")) customElements.define("ha-gate-learn-card", HaGateLearnCard);
+if (!customElements.get("ha-gate-learn-card-editor")) customElements.define("ha-gate-learn-card-editor", HaGateLearnCardEditor);
+
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === "ha-floor-plan-card")) window.customCards.push({
   type: "ha-floor-plan-card",
   name: "Floor Plan Card (mapa domu)",
   description: "Plan domu z podświetlanymi pokojami, bramą i drzwiami. Motywy pór roku i dnia/nocy.",
+});
+if (!window.customCards.some((c) => c.type === "ha-gate-learn-card")) window.customCards.push({
+  type: "ha-gate-learn-card",
+  name: "Uczenie bram (kamery)",
+  description: "Zapis wzorców bram z kamer (pyscript.brama_capture) i podgląd 3 kamer ze światłem.",
 });
 
 console.info(`%c HA-FLOOR-PLAN-CARD %c ${CARD_VERSION} `, "background:#333;color:#fff", "background:#fc0;color:#000");
