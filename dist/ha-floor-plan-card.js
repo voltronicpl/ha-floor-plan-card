@@ -27,7 +27,7 @@
  * swieta_areas: { pion: {...}, poziom: {...} }  (osobne obszary świateł, bramy, drzwi i ikon na święta; edytor)
  */
 
-const CARD_VERSION = "1.9.6";
+const CARD_VERSION = "1.9.7";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
 // Święta mają osobny zestaw: swieta_areas: { poziom|pion|szeroki: { salon: [...], _dom: [...],
@@ -1230,7 +1230,17 @@ class HaFloorPlanCardEditor extends HTMLElement {
 .fp-ed input:focus { outline: 2px solid var(--primary-color, #03a9f4); border-color: transparent; }
 .fp-ed .fp-picker { display: block; margin-bottom: 6px; }
 .fp-ed .fp-ver { font-size: 12px; color: var(--secondary-text-color, #aaa); margin-bottom: 6px; }
-.fp-ed .fp-state { font-size: 12px; color: var(--secondary-text-color, #aaa); margin-top: 4px; }`;
+.fp-ed .fp-state { font-size: 12px; color: var(--secondary-text-color, #aaa); margin-top: 4px; }
+.fp-ed .fp-learn-row { margin-top: 10px; }
+.fp-ed .fp-learn-info { font-size: 12px; color: var(--secondary-text-color, #aaa); margin-top: 4px; }
+.fp-ed .fp-learn-name { font-weight: 600; font-size: 14px; }
+.fp-ed .fp-learn-btns { display: flex; gap: 8px; margin: 6px 0 4px; flex-wrap: wrap; }
+.fp-ed .fp-learn-btns button { flex: 1 1 140px; padding: 10px 12px; border-radius: 8px; font-size: 14px; cursor: pointer;
+  border: 1px solid var(--divider-color, #555); background: var(--secondary-background-color, #2a2d35); color: var(--primary-text-color, #fff); }
+.fp-ed .fp-learn-btns button:disabled { opacity: .5; cursor: default; }
+.fp-ed .fp-learn-msg { font-size: 12px; min-height: 16px; }
+.fp-ed .fp-learn-msg.ok { color: var(--success-color, #43a047); }
+.fp-ed .fp-learn-msg.err { color: var(--error-color, #db4437); }`;
       this._extra.appendChild(st);
       this._extraBody = document.createElement("div");
       this._extra.appendChild(this._extraBody);
@@ -1327,7 +1337,79 @@ class HaFloorPlanCardEditor extends HTMLElement {
       }
       this._extraBody.appendChild(det);
     }
+    this._extraBody.appendChild(this._learnSection());
     this._updateStates();
+  }
+
+  // ---- Uczenie bram: zapis wzorca z kamery (pyscript.brama_capture) i przeliczenie (pyscript.brama_check) ----
+  _learnEntity(zone) {
+    const states = (this._hass && this._hass.states) || {};
+    const own = `binary_sensor.${zone}`;
+    if (states[own]) return own;
+    const c = this._config || {};
+    const covers = { ...DEFAULT_COVERS, ...(c.covers || {}) };
+    const key = zone === "garaz" ? "brama" : zone === "brama" ? "brama_wjazdowa" : zone;
+    return covers[key] || own;
+  }
+
+  _learnCounts(zone) {
+    const states = (this._hass && this._hass.states) || {};
+    const st = states[this._learnEntity(zone)];
+    if (!st) return "brak encji – liczba wzorców nieznana";
+    const a = st.attributes || {};
+    const parts = [];
+    for (const k of Object.keys(a).sort()) {
+      if (!k.startsWith("wzorce")) continue;
+      const v = a[k];
+      const n = Array.isArray(v) ? v.length : typeof v === "number" ? v : typeof v === "string" ? (v.trim() ? v.split(",").length : 0) : (v && typeof v === "object" ? Object.keys(v).length : 0);
+      const nm = k.replace(/^wzorce_?/, "") || "razem";
+      parts.push(`${nm === "open" ? "otwarta" : nm === "closed" ? "zamknięta" : nm}: ${n}`);
+    }
+    return parts.length ? `Wzorce – ${parts.join(", ")} · stan: ${st.state}${a.pewny === false ? " (niepewny)" : ""}` : `stan: ${st.state} (brak atrybutów wzorce_*)`;
+  }
+
+  _learnSection() {
+    const det = document.createElement("details");
+    det.innerHTML = `<summary><ha-icon icon="mdi:school-outline"></ha-icon><span>Uczenie bram (wzorce z kamery)</span></summary>
+<div class="fp-learn-info">Ustaw bramę w danym stanie, poczekaj, aż kamera stoi w swojej pozycji, i kliknij. Każdy klik dopisuje nowy wzorzec, nic nie kasuje.</div>`;
+    const zones = [["brama", "Brama wjazdowa"], ["garaz", "Brama garażowa"], ["furtka", "Furtka"]];
+    for (const [zone, name] of zones) {
+      const row = document.createElement("div");
+      row.className = "fp-learn-row";
+      row.innerHTML = `<div class="fp-learn-name"></div><div class="fp-learn-btns">
+<button type="button" data-state="closed">Zamknięta – zapisz wzorzec</button>
+<button type="button" data-state="open">Otwarta – zapisz wzorzec</button></div>
+<div class="fp-learn-msg"></div><div class="fp-learn-info fp-learn-count"></div>`;
+      row.querySelector(".fp-learn-name").textContent = name;
+      row.querySelector(".fp-learn-count").dataset.zone = zone;
+      const msg = row.querySelector(".fp-learn-msg");
+      for (const b of row.querySelectorAll("button")) {
+        b.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          if (!this._hass) return;
+          const state = b.dataset.state;
+          const btns = row.querySelectorAll("button");
+          btns.forEach((x) => { x.disabled = true; });
+          msg.className = "fp-learn-msg";
+          msg.textContent = "Zapisuję wzorzec…";
+          try {
+            await this._hass.callService("pyscript", "brama_capture", { zone, state });
+            msg.textContent = "Zapisano, przeliczam…";
+            await new Promise((r) => setTimeout(r, 2000));
+            await this._hass.callService("pyscript", "brama_check", { zone });
+            msg.className = "fp-learn-msg ok";
+            msg.textContent = `Zapisano wzorzec „${state === "open" ? "otwarta" : "zamknięta"}” (${new Date().toLocaleTimeString()})`;
+          } catch (e) {
+            msg.className = "fp-learn-msg err";
+            msg.textContent = `Błąd: ${(e && e.message) || e}`;
+          }
+          btns.forEach((x) => { x.disabled = false; });
+          this._updateStates();
+        });
+      }
+      det.appendChild(row);
+    }
+    return det;
   }
 
   // pod polem encji pokazuje jej aktualny stan – od razu widać, co wpisać jako „otwarta”
@@ -1340,6 +1422,7 @@ class HaFloorPlanCardEditor extends HTMLElement {
       const st = id ? states[id] : null;
       el.textContent = !id ? "" : st ? `Aktualny stan: ${st.state}` : "Nie ma takiej encji w HA";
     }
+    for (const el of this._extraBody.querySelectorAll(".fp-learn-count")) el.textContent = this._learnCounts(el.dataset.zone);
   }
 
   // ---- Obszary świateł: rysowanie wielokątów na tle planu ----
