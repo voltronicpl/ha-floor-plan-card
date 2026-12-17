@@ -25,9 +25,12 @@
  * show_empty_temp: false (true = „–” w pokojach bez czujnika temperatury)
  * winter_from_nov15: true (domyślnie; zima od 15 listopada, święta od 1 grudnia)
  * swieta_areas: { pion: {...}, poziom: {...} }  (osobne obszary świateł, bramy, drzwi i ikon na święta; edytor)
+ * skrzynka_entity: counter.skrzynka_nowe_listy (> 0 = zielona lampka), skrzynka_opened_entity: input_datetime.skrzynka_ostatnie_otwarcie
+ * glosowka_entity: counter.domofon_nowe_wiadomosci, glosowka_path: /media-browser/… (klik w głosówkę)
+ * skrzynka: false / glosowka: false   (ukryj), skrzynka_areas / glosowka_areas: { <motyw>|<układ>: { pos: [x, y], size } } (edytor)
  */
 
-const CARD_VERSION = "1.9.8";
+const CARD_VERSION = "1.9.9";
 
 // Obszary świateł narysowane w edytorze: room_areas: { poziom|pion|szeroki: { salon: [[x%, y%], ...] } }
 // Święta mają osobny zestaw: swieta_areas: { poziom|pion|szeroki: { salon: [...], _dom: [...],
@@ -150,6 +153,76 @@ const DEFAULT_CAMERAS = {
   wejscie: "camera.zewnatrz_niska_rozdzielczosc",
   tyl:     "camera.dwor_tyl_lewy",
 };
+
+// Skrzynka na listy (obok furtki) i głosówka z domofonu. Są wiadomości = zielona lampka, poświata i liczba;
+// brak = wygaszone. skrzynka: false / glosowka: false chowa. Położenie i rozmiar osobno dla każdego motywu i układu:
+// skrzynka_areas / glosowka_areas: { lato_dzien_poziom: { pos: [x%, y%], size: szer% }, poziom: {...} }
+// (pos = środek dolnej krawędzi; szukane: pełny klucz motywu → bez wariantu _2/_3 → sam układ → domyślne obok furtki).
+const DEFAULT_MAILBOX = "counter.skrzynka_nowe_listy";
+const DEFAULT_MAILBOX_OPENED = "input_datetime.skrzynka_ostatnie_otwarcie";
+const DEFAULT_VOICEMAIL = "counter.domofon_nowe_wiadomosci";
+const DEFAULT_VOICEMAIL_PATH = "/media-browser/browser/app%2Cmedia-source%3A%2F%2Fmedia_source%2Flocal%2Fdomofon";
+const MAIL_ITEMS = {
+  skrzynka: { name: "Skrzynka na listy", aspect: 100 / 112 },
+  glosowka: { name: "Głosówka z domofonu", aspect: 60 / 112 },
+};
+function mailPlace(config, item, key) {
+  const set = config[`${item}_areas`];
+  if (!set || typeof set !== "object" || !THEMES[key]) return null;
+  const base = key.replace(/_\d+$/, "");
+  for (const k of [key, base, THEMES[key].orient]) {
+    const p = set[k];
+    if (p && Array.isArray(p.pos) && isFinite(p.pos[0]) && isFinite(p.pos[1])) {
+      return { pos: [Number(p.pos[0]), Number(p.pos[1])], size: isFinite(Number(p.size)) && Number(p.size) > 0 ? Number(p.size) : null, from: k };
+    }
+  }
+  return null;
+}
+// liczba wiadomości z encji: counter/sensor/input_number = liczba, binary_sensor/input_boolean = on → 1
+function mailCount(st) {
+  if (!st) return 0;
+  const v = parseFloat(st.state);
+  if (isFinite(v)) return Math.max(0, Math.round(v));
+  return ["on", "true", "open", "detected"].includes(String(st.state).toLowerCase()) ? 1 : 0;
+}
+function mailboxSvg(uid) {
+  return `<svg viewBox="0 0 100 112" aria-hidden="true">
+  <defs><linearGradient id="mbw${uid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7a5a40"/><stop offset="1" stop-color="#4b3626"/></linearGradient>
+  <radialGradient id="mbl${uid}"><stop offset="0" stop-color="#b6ffcf"/><stop offset=".45" stop-color="#22e06a"/><stop offset="1" stop-color="#0c8a3a"/></radialGradient>
+  <radialGradient id="mbh${uid}"><stop offset="0" stop-color="rgba(40,255,120,.85)"/><stop offset="1" stop-color="rgba(40,255,120,0)"/></radialGradient></defs>
+  <ellipse cx="48" cy="106" rx="30" ry="5" fill="rgba(0,0,0,.45)"/>
+  <rect x="42" y="56" width="10" height="50" fill="#3b2c20" stroke="#1d150f" stroke-width="1.5"/>
+  <rect x="42" y="56" width="3" height="50" fill="#5a4330"/>
+  <path d="M8 18 L22 6 H94 L80 18 Z" fill="#8f6c4e" stroke="#2a1e15" stroke-width="1.5" stroke-linejoin="round"/>
+  <path d="M80 18 L94 6 V44 L80 58 Z" fill="#3f2e21" stroke="#2a1e15" stroke-width="1.5" stroke-linejoin="round"/>
+  <rect class="fp-mb-face" x="8" y="18" width="72" height="40" rx="2" fill="url(#mbw${uid})" stroke="#2a1e15" stroke-width="1.5"/>
+  <rect x="16" y="25" width="46" height="6" rx="1.5" fill="#120c08"/>
+  <g class="fp-mb-env"><rect x="15" y="37" width="26" height="16" rx="1.5" fill="#f6f1e6" stroke="#bfb6a3" stroke-width="1"/>
+  <path d="M15.5 37.5 L28 47 L40.5 37.5" fill="none" stroke="#9c927f" stroke-width="1.6" stroke-linejoin="round"/></g>
+  <circle class="fp-mb-halo" cx="66" cy="45" r="18" fill="url(#mbh${uid})"/>
+  <circle class="fp-mb-off" cx="66" cy="45" r="7.5" fill="#3a3d42" stroke="#15171a" stroke-width="2"/>
+  <circle class="fp-mb-on" cx="66" cy="45" r="7.5" fill="url(#mbl${uid})" stroke="#0a5a26" stroke-width="1.5"/>
+</svg>`;
+}
+function voicemailSvg(uid) {
+  const dots = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 3; c++) dots.push(`<circle cx="${21 + c * 9}" cy="${17 + r * 7}" r="1.7" fill="#7d8794"/>`);
+  return `<svg viewBox="0 0 60 112" aria-hidden="true">
+  <defs><linearGradient id="vmb${uid}" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4a4f57"/><stop offset=".5" stop-color="#3a3e45"/><stop offset="1" stop-color="#2c2f35"/></linearGradient>
+  <radialGradient id="vml${uid}"><stop offset="0" stop-color="#b6ffcf"/><stop offset=".45" stop-color="#22e06a"/><stop offset="1" stop-color="#0c8a3a"/></radialGradient>
+  <radialGradient id="vmh${uid}"><stop offset="0" stop-color="rgba(40,255,120,.85)"/><stop offset="1" stop-color="rgba(40,255,120,0)"/></radialGradient></defs>
+  <ellipse cx="30" cy="107" rx="22" ry="4" fill="rgba(0,0,0,.4)"/>
+  <rect class="fp-mb-face" x="6" y="4" width="48" height="100" rx="8" fill="url(#vmb${uid})" stroke="#16181c" stroke-width="2"/>
+  <rect x="13" y="10" width="34" height="32" rx="3" fill="#121418"/>
+  ${dots.join("")}
+  <g stroke="#1a1c20" stroke-width="1.6" stroke-linecap="round"><path d="M20 50 H40"/><path d="M20 54 H40"/><path d="M20 58 H40"/></g>
+  <circle cx="30" cy="70" r="7" fill="#22252a" stroke="#101215" stroke-width="2"/>
+  <path d="M28 66.5 a2 2 0 0 1 4 0 v3.2 a2 2 0 0 1 -4 0 Z M26.4 69.2 a3.6 3.6 0 0 0 7.2 0 M30 73 v2" fill="none" stroke="#8a929c" stroke-width="1.1"/>
+  <circle class="fp-mb-halo" cx="30" cy="89" r="17" fill="url(#vmh${uid})"/>
+  <circle class="fp-mb-off" cx="30" cy="89" r="7.5" fill="#3a3d42" stroke="#15171a" stroke-width="2"/>
+  <circle class="fp-mb-on" cx="30" cy="89" r="7.5" fill="url(#vml${uid})" stroke="#0a5a26" stroke-width="1.5"/>
+</svg>`;
+}
 
 // Realistyczna poświata: światło widać jako rozjaśniony pokój z ciepłą łuną.
 // Ikony żarówek są domyślnie niewidoczne, ale dalej da się w nie kliknąć
@@ -583,7 +656,9 @@ function buildThemed(config, key) {
   }
 
   // furtka: obok kamery „wejście” (poziom) albo pod nią (pion)
+  let wkPlace = null; // miejsce furtki (lewa krawędź, szerokość, linia ziemi w %) – przy niej skrzynka i głosówka
   if (config.wicket !== false && fenceWicket) {
+    wkPlace = { l: fenceWicket[0], w: fenceWicket[2], ground: fenceY };
     badges.push({ kind: "slidegate", svg: "wicket", label: "Furtka", acc: "furtkę", actionKey: "wicket_action", up: true,
       entity: covers.furtka || null, name: "Furtka", pos: [fenceWicket[0], fenceWicket[1]], size: [fenceWicket[2]], ground: [fenceY, 84 / 96],
       openStates: openStatesFor(config, "furtka") });
@@ -600,8 +675,34 @@ function buildThemed(config, key) {
     else if (cw && gateRect) { wl = Math.min(cw[0] + cw[2] + 3, 99.5 - ww); wt = gateRect[1] + groundShift; } // obok kamery „wejście”
     else if (gateRect) { wl = Math.min(gateRect[0] + gateRect[2] + 8, 99.5 - ww); wt = gateRect[1] + groundShift; }
     else { wl = 30; wt = houseBottom + 1.5; }
+    wkPlace = { l: wl, w: ww, ground: wt + (ww * 84 / 86) / ratio };
     badges.push({ kind: "slidegate", svg: "wicket", label: "Furtka", acc: "furtkę", actionKey: "wicket_action",
       entity: wEntity, name: "Furtka", pos: [wl, wt], size: [ww], openStates: openStatesFor(config, "furtka") });
+  }
+
+  // skrzynka na listy (na słupku, na prawo od furtki) i głosówka z domofonu (panel na lewo od furtki)
+  for (const item of Object.keys(MAIL_ITEMS)) {
+    if (config[item] === false) continue;
+    const own = mailPlace(config, item, key);
+    const isBox = item === "skrzynka";
+    // domyślny rozmiar: duże, żeby było widać z daleka (skrzynka ≈ 1,5 szerokości furtki, głosówka ≈ 0,8)
+    const refW = wkPlace ? wkPlace.w : (portrait ? 14 : 5);
+    const size = (own && own.size) || Math.max(isBox ? (portrait ? 13 : 6) : (portrait ? 7.5 : 3.3), refW * (isBox ? 1.5 : 0.8));
+    let pos;
+    if (own) pos = own.pos;
+    else if (wkPlace) {
+      const gap = refW * 0.75; // z dala od napisu furtki („otwarta / zamknięta” nad nią)
+      pos = isBox ? [Math.min(99.5 - size / 2, wkPlace.l + wkPlace.w + gap + size / 2), wkPlace.ground]
+        : [Math.max(0.5 + size / 2, wkPlace.l - gap - size / 2), wkPlace.ground - (size / MAIL_ITEMS[item].aspect / ratio) * 0.12];
+    } else {
+      const d2 = th.covers && th.covers.drzwi2 && th.covers.drzwi2.open && th.covers.drzwi2.open.box;
+      const x = d2 ? d2[0] + d2[2] / 2 : 64;
+      pos = [Math.min(99.5 - size / 2, x + (isBox ? 4 : -4)), Math.min(99, houseBottom + (portrait ? 6 : 12))];
+    }
+    const entity = config[`${item}_entity`] === undefined ? (isBox ? DEFAULT_MAILBOX : DEFAULT_VOICEMAIL) : (config[`${item}_entity`] || null);
+    badges.push({ kind: "mail", item, entity, name: MAIL_ITEMS[item].name, pos, size: [size],
+      opened: isBox ? (config.skrzynka_opened_entity === undefined ? DEFAULT_MAILBOX_OPENED : config.skrzynka_opened_entity || null) : null,
+      path: isBox ? null : (config.glosowka_path || DEFAULT_VOICEMAIL_PATH) });
   }
 
   // większe strefy pod spodem, mniejsze na wierzchu (np. warsztat wewnątrz prostokąta salonu)
@@ -709,6 +810,34 @@ const ALARM_CSS = `
 .fp-al-plq.alert .fp-al-led { animation-duration: 0.35s; }
 @keyframes fp-al-plq-blink { 0%, 100% { box-shadow: 0 0 calc(var(--fp-s) * 0.5) #ff1a1a; background: rgba(120, 0, 0, 0.9); }
   50% { box-shadow: 0 0 calc(var(--fp-s) * 0.1) #ff1a1a; background: rgba(14, 6, 8, 0.86); } }
+`;
+
+// ==== SKRZYNKA NA LISTY i GŁOSÓWKA: zielona lampka + poświata + liczba, gdy są wiadomości; wygaszone, gdy nie ma ====
+const MAIL_CSS = `
+.fp-mb { position: absolute; pointer-events: auto; cursor: pointer; user-select: none; -webkit-user-select: none;
+  touch-action: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  transform: translate(-50%, -100%); transition: transform var(--fp-hold, 1s) ease; z-index: 1; }
+.fp-mb svg { position: relative; display: block; width: 100%; height: auto; overflow: visible; }
+.fp-mb-glow { position: absolute; left: 50%; top: 45%; width: 230%; aspect-ratio: 1; transform: translate(-50%, -50%);
+  border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity 0.6s ease;
+  background: radial-gradient(closest-side, rgba(40, 255, 120, 0.55), rgba(40, 255, 120, 0.22) 50%, rgba(40, 255, 120, 0) 100%); }
+.fp-mb .fp-mb-on, .fp-mb .fp-mb-halo, .fp-mb .fp-mb-env { opacity: 0; transition: opacity 0.5s ease; }
+.fp-mb .fp-mb-face { transition: stroke 0.5s ease; }
+.fp-mb.on .fp-mb-glow { opacity: 1; animation: fp-mb-pulse 1.8s ease-in-out infinite; }
+.fp-mb.on .fp-mb-on, .fp-mb.on .fp-mb-env { opacity: 1; }
+.fp-mb.on .fp-mb-halo { opacity: 1; animation: fp-mb-pulse 1.8s ease-in-out infinite; }
+.fp-mb.on .fp-mb-face { stroke: #2bff7a; stroke-width: 3; }
+@keyframes fp-mb-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.fp-mb-n { position: absolute; right: -14%; top: -6%; min-width: calc(var(--fp-s) * 0.62); height: calc(var(--fp-s) * 0.62);
+  padding: 0 calc(var(--fp-s) * 0.14); box-sizing: border-box; border-radius: 999px; display: none;
+  align-items: center; justify-content: center; background: #16c25a; color: #fff; border: 2px solid #eafff1;
+  box-shadow: 0 0 calc(var(--fp-s) * 0.3) rgba(40, 255, 120, 0.9), 0 2px 4px rgba(0, 0, 0, 0.5);
+  font: 800 calc(var(--fp-s) * 0.42) / 1 var(--paper-font-body1_-_font-family, system-ui, sans-serif); }
+.fp-mb-vm .fp-mb-n { right: -34%; }
+.fp-mb.on .fp-mb-n { display: flex; }
+.fp-mb.pressing { transform: translate(-50%, -100%) scale(1.12); }
+.fp-mb.na svg { opacity: 0.8; }
+.fp-confirm-sub { font-size: 13px; opacity: 0.75; margin: -8px 0 12px; }
 `;
 
 const BADGE_CSS = `
@@ -1175,6 +1304,12 @@ class HaFloorPlanCardEditor extends HTMLElement {
         { id: "alarm_entity", label: "Centrala alarmu: stan + Uzbrój/Rozbrój (alarm_control_panel.*; puste = domyślna)", value: c.alarm_entity || DEFAULT_ALARM, entity: true },
         { id: "alarm_violation_entity", label: "Naruszenie strefy (opcjonalnie, binary_sensor; on = mocniej miga; puste = domyślny)", value: c.alarm_violation_entity || DEFAULT_ALARM_VIOL, entity: true },
       ] },
+      { group: "Skrzynka na listy i głosówka z domofonu", icon: "mdi:mailbox", fields: [
+        { id: "skrzynka_entity", label: "Skrzynka na listy – licznik nowych listów (counter.*; > 0 = świeci na zielono; puste = domyślny)", value: c.skrzynka_entity || DEFAULT_MAILBOX, entity: true },
+        { id: "skrzynka_opened_entity", label: "Skrzynka – czas ostatniego otwarcia (input_datetime.*, w dymku; puste = domyślny)", value: c.skrzynka_opened_entity || DEFAULT_MAILBOX_OPENED, entity: true },
+        { id: "glosowka_entity", label: "Głosówka z domofonu – licznik nowych wiadomości (counter.*; puste = domyślny)", value: c.glosowka_entity || DEFAULT_VOICEMAIL, entity: true },
+        { id: "glosowka_path", label: "Głosówka – co otworzyć po kliknięciu (ścieżka w HA; puste = nagrania domofonu w Media)", value: c.glosowka_path || "" },
+      ] },
       { group: "Pogoda (opady na działce)", icon: "mdi:weather-pouring", fields: [
         { id: "weather_entity", label: "Encja pogody weather.* (deszcz, śnieg, burza widać na działce; puste = pierwsza z HA)", value: c.weather_entity || "", entity: true },
       ] },
@@ -1210,6 +1345,10 @@ class HaFloorPlanCardEditor extends HTMLElement {
     else if (id === "tv_navigate") c.tv_navigate = v || undefined;
     else if (id === "alarm_entity") c.alarm_entity = !v || v === DEFAULT_ALARM ? undefined : v;
     else if (id === "alarm_violation_entity") c.alarm_violation_entity = !v || v === DEFAULT_ALARM_VIOL ? undefined : v;
+    else if (id === "skrzynka_entity") c.skrzynka_entity = !v || v === DEFAULT_MAILBOX ? undefined : v;
+    else if (id === "skrzynka_opened_entity") c.skrzynka_opened_entity = !v || v === DEFAULT_MAILBOX_OPENED ? undefined : v;
+    else if (id === "glosowka_entity") c.glosowka_entity = !v || v === DEFAULT_VOICEMAIL ? undefined : v;
+    else if (id === "glosowka_path") c.glosowka_path = !v || v === DEFAULT_VOICEMAIL_PATH ? undefined : v;
     else if (id === "gate_hold_ms") c.gate_hold_ms = v && Number(v) !== 1000 ? Number(v) : undefined;
     this._emit(c);
   }
@@ -1836,10 +1975,175 @@ Bramę i drzwi obrysuj prostokątem (wystarczą 2 przeciwne rogi). Ikona: wybier
       : `${nm}: używa obszaru domyślnego (przerywany). Klikaj w rogi, żeby narysować własny. Motyw w tle: ${key}.`;
   }
 
+  // ---- Skrzynka i głosówka: położenie i rozmiar osobno dla każdego motywu (pora roku × dzień/noc × układ) ----
+  _mailKeys() {
+    return Object.keys(THEMES).filter((k) => !/_\d+$/.test(k)).sort();
+  }
+
+  _mailThemeName(k) {
+    const t = THEMES[k];
+    const S = { lato: "Lato", jesien: "Jesień", zima: "Zima", swieta: "Święta", wiosna: "Wiosna" };
+    const O = { poziom: "poziomo (komputer)", pion: "pionowo (telefon)", szeroki: "szeroki" };
+    return `${S[t.season] || t.season} · ${t.time === "noc" ? "noc" : "dzień"} · ${O[t.orient] || t.orient}`;
+  }
+
+  _renderMailPos() {
+    if (!this._mpEd) {
+      const det = document.createElement("details");
+      det.className = "fp-area-ed fp-mp-ed";
+      det.innerHTML = `<summary><ha-icon icon="mdi:mailbox"></ha-icon><span>Skrzynka i głosówka – położenie (osobno dla każdego motywu)</span></summary>
+<div class="fp-area-bar">
+  <select class="fp-mp-theme"></select>
+  <select class="fp-mp-item"><option value="skrzynka">Skrzynka na listy</option><option value="glosowka">Głosówka z domofonu</option></select>
+</div>
+<div class="fp-area-help">Kliknij na planie, gdzie ma stać (punkt = środek dolnej krawędzi, np. podstawa słupka). Rozmiar suwakiem.
+Każdy motyw (lato/jesień/zima/święta × dzień/noc × poziom/pion/szeroki) ma swoje miejsce; bez ustawienia karta bierze
+ustawienie z tego samego układu („wszystkie motywy”), a bez niego miejsce domyślne obok furtki.</div>
+<div class="fp-area-bar fp-mp-sizebar"><span>Rozmiar</span><input type="range" class="fp-mp-size" min="0.8" max="20" step="0.1"><b class="fp-mp-sizev"></b></div>
+<div class="fp-area-stage"><img alt="" draggable="false"><div class="fp-area-pts"></div></div>
+<div class="fp-area-bar">
+  <button type="button" class="fp-mp-def">Miejsce domyślne (usuń dla tego motywu)</button>
+  <button type="button" class="fp-mp-all">Użyj dla wszystkich motywów w tym układzie</button>
+</div>
+<div class="fp-area-info"></div>`;
+      const st = document.createElement("style");
+      st.textContent = `
+.fp-mp-sizebar { align-items: center; font-size: 13px; }
+.fp-mp-sizebar input { flex: 1; }
+.fp-mp-box { position: absolute; transform: translate(-50%, -100%); border: 2px dashed rgba(255,255,255,.75); box-sizing: border-box;
+  pointer-events: none; border-radius: 3px; }
+.fp-mp-box.sel { border: 2px solid #ffb300; background: rgba(255,179,0,.25); }
+.fp-mp-box.own { border-style: solid; }
+.fp-mp-box span { position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); white-space: nowrap;
+  font: 600 11px/1.2 system-ui, sans-serif; color: #fff; background: rgba(0,0,0,.6); padding: 1px 5px; border-radius: 6px; }
+.fp-mp-box.sel span { background: #ffb300; color: #000; }`;
+      det.appendChild(st);
+      this._mpEd = det;
+      this.appendChild(det);
+      const q = (sel) => det.querySelector(sel);
+      this._mpTheme = q(".fp-mp-theme");
+      this._mpItem = q(".fp-mp-item");
+      this._mpSize = q(".fp-mp-size");
+      this._mpSizeV = q(".fp-mp-sizev");
+      this._mpStage = q(".fp-area-stage");
+      this._mpImg = q(".fp-area-stage img");
+      this._mpPts = q(".fp-area-pts");
+      this._mpInfo = q(".fp-area-info");
+      for (const k of this._mailKeys()) {
+        const o = document.createElement("option");
+        o.value = k;
+        o.textContent = this._mailThemeName(k);
+        this._mpTheme.appendChild(o);
+      }
+      const cur = resolveTheme(this._config || {}, this._hass);
+      const curBase = cur ? cur.replace(/_\d+$/, "") : null;
+      if (curBase && [...this._mpTheme.options].some((o) => o.value === curBase)) this._mpTheme.value = curBase;
+      this._mpTheme.addEventListener("change", () => this._drawMailPos());
+      this._mpItem.addEventListener("change", () => this._drawMailPos());
+      this._mpStage.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        const r = this._mpStage.getBoundingClientRect();
+        const x = Math.max(0, Math.min(100, ((ev.clientX - r.left) / r.width) * 100));
+        const y = Math.max(0, Math.min(100, ((ev.clientY - r.top) / r.height) * 100));
+        const cur2 = this._mailEff();
+        this._saveMailPos(this._mpTheme.value, { pos: [x, y], size: cur2 ? cur2.size : null });
+      });
+      this._mpSize.addEventListener("input", () => {
+        this._mpSizeV.textContent = `${Number(this._mpSize.value).toFixed(1)}%`;
+        const cur2 = this._mailEff();
+        if (!cur2) return;
+        const box = this._mpPts.querySelector(".fp-mp-box.sel");
+        if (box) this._mailBoxStyle(box, cur2.pos, Number(this._mpSize.value));
+      });
+      this._mpSize.addEventListener("change", () => {
+        const cur2 = this._mailEff();
+        if (cur2) this._saveMailPos(this._mpTheme.value, { pos: cur2.pos, size: Number(this._mpSize.value) });
+      });
+      q(".fp-mp-def").addEventListener("click", () => this._saveMailPos(this._mpTheme.value, null));
+      q(".fp-mp-all").addEventListener("click", () => {
+        const cur2 = this._mailEff();
+        if (!cur2) return;
+        const o = THEMES[this._mpTheme.value].orient;
+        const item = this._mpItem.value;
+        const set = { ...((this._config && this._config[`${item}_areas`]) || {}) };
+        // jedno ustawienie dla całego układu; osobne ustawienia motywów tego układu znikają
+        for (const k of Object.keys(set)) if (THEMES[k] && THEMES[k].orient === o) delete set[k];
+        set[o] = { pos: cur2.pos.map((v) => Math.round(v * 10) / 10), size: Math.round(cur2.size * 10) / 10 };
+        this._emit({ ...this._config, [`${item}_areas`]: set });
+        this._drawMailPos();
+        this._mpInfo.textContent = `Ustawione dla wszystkich motywów w układzie „${o}”. Tu nadal możesz poprawić pojedynczy motyw.`;
+      });
+    }
+    this._drawMailPos();
+  }
+
+  // ustawienie w miejscu, gdzie stoi teraz (własne, z układu albo domyślne z mapy)
+  _mailEff(item = this._mpItem && this._mpItem.value, key = this._mpTheme && this._mpTheme.value) {
+    if (!item || !key || !THEMES[key]) return null;
+    try {
+      const { badges } = buildThemed(this._config || {}, key);
+      const b = badges.find((x) => x.kind === "mail" && x.item === item);
+      if (b) return { pos: b.pos, size: b.size[0] };
+      const own = mailPlace(this._config || {}, item, key);
+      return own ? { pos: own.pos, size: own.size || 3 } : null;
+    } catch (e) { return null; }
+  }
+
+  _mailBoxStyle(el, pos, size) {
+    const key = this._mpTheme.value;
+    const th = THEMES[key];
+    const item = el.dataset.item;
+    const hPct = (size / MAIL_ITEMS[item].aspect) * (th.w / th.h);
+    Object.assign(el.style, { left: `${pos[0]}%`, top: `${pos[1]}%`, width: `${size}%`, height: `${hPct}%` });
+  }
+
+  _saveMailPos(key, val) {
+    const item = this._mpItem.value;
+    const set = { ...((this._config && this._config[`${item}_areas`]) || {}) };
+    if (val) set[key] = { pos: val.pos.map((v) => Math.round(v * 10) / 10), ...(val.size ? { size: Math.round(val.size * 10) / 10 } : {}) };
+    else delete set[key];
+    this._emit({ ...this._config, [`${item}_areas`]: Object.keys(set).length ? set : undefined });
+    this._drawMailPos();
+  }
+
+  _drawMailPos() {
+    if (!this._mpEd) return;
+    const key = this._mpTheme.value;
+    const th = THEMES[key];
+    if (!th) return;
+    const base = ((this._config && this._config.base_path) || SCRIPT_BASE).replace(/\/$/, "");
+    const src = `${base}/themes/${key}/${th.bg}${ASSET_Q}`;
+    if (this._mpImg.getAttribute("src") !== src) this._mpImg.src = src;
+    const sel = this._mpItem.value;
+    this._mpPts.innerHTML = "";
+    for (const item of Object.keys(MAIL_ITEMS)) {
+      const e = this._mailEff(item, key);
+      if (!e) continue;
+      const own = mailPlace(this._config || {}, item, key);
+      const d = document.createElement("div");
+      d.className = `fp-mp-box${item === sel ? " sel" : ""}${own ? " own" : ""}`;
+      d.dataset.item = item;
+      d.innerHTML = "<span></span>";
+      d.firstChild.textContent = item === "skrzynka" ? "Skrzynka" : "Głosówka";
+      this._mailBoxStyle(d, e.pos, e.size);
+      this._mpPts.appendChild(d);
+    }
+    const e = this._mailEff(sel, key);
+    if (e) { this._mpSize.value = String(e.size); this._mpSizeV.textContent = `${Number(e.size).toFixed(1)}%`; }
+    const own = mailPlace(this._config || {}, sel, key);
+    const off = this._config && this._config[sel] === false;
+    this._mpInfo.textContent = off ? `${MAIL_ITEMS[sel].name} jest wyłączona (${sel}: false w YAML).`
+      : !own ? `${MAIL_ITEMS[sel].name}: miejsce domyślne (obok furtki). Kliknij na planie, żeby ustawić dla tego motywu.`
+      : own.from === key ? `${MAIL_ITEMS[sel].name}: własne miejsce dla tego motywu (${key}) – zapisane.`
+      : `${MAIL_ITEMS[sel].name}: miejsce wspólne dla układu „${own.from}”. Kliknij, żeby ustawić osobno dla tego motywu.`;
+  }
+
   async _render() {
     // pola bramy/drzwi/kamer od razu, nawet gdy ha-form jeszcze się nie załadował
     this._renderExtra();
     this._renderAreas();
+    this._renderMailPos();
     if (!this._form) {
       // ha-form ładuje się leniwie; wymuszamy załadowanie przez edytor wbudowanej karty
       if (!customElements.get("ha-form")) {
@@ -2086,7 +2390,7 @@ class HaFloorPlanCard extends HTMLElement {
     const pion = th2 && th2.orient === "pion";
     wrap.style.setProperty("--fp-s", pion ? "clamp(24px, 5.6cqw, 44px)" : "clamp(26px, 2.8cqw, 52px)");
     const style = document.createElement("style");
-    style.textContent = BADGE_CSS + ALARM_CSS;
+    style.textContent = BADGE_CSS + ALARM_CSS + MAIL_CSS;
     wrap.appendChild(style);
     // pogoda: deszcz / śnieg / grad / burza na działce (nad tłem, pod ikonkami), z encji weather.*
     this._stopWeather();
@@ -2187,6 +2491,12 @@ class HaFloorPlanCard extends HTMLElement {
         el.title = `${b.name} – przytrzymaj, żeby otworzyć`;
         el.innerHTML = `<ha-icon icon="mdi:garage"></ha-icon><div class="fp-hold"></div>`;
         this._bindGate(el, b);
+      } else if (b.kind === "mail") {
+        const uid = Math.random().toString(36).slice(2, 7);
+        el.className = b.item === "skrzynka" ? "fp-mb" : "fp-mb fp-mb-vm";
+        el.style.width = `${b.size[0]}%`;
+        el.innerHTML = `<div class="fp-mb-glow"></div>${b.item === "skrzynka" ? mailboxSvg(uid) : voicemailSvg(uid)}<div class="fp-mb-n"></div>`;
+        this._bindMail(el, b);
       } else if (b.kind === "camera") {
         el.className = "fp-cam";
         el.style.width = `${b.size[0]}%`;
@@ -2703,6 +3013,21 @@ class HaFloorPlanCard extends HTMLElement {
         continue;
       }
       if (b.kind === "tv") continue;
+      if (b.kind === "mail") {
+        const n = mailCount(st);
+        b._n = n;
+        b.el.classList.toggle("on", n > 0);
+        b.el.classList.toggle("na", !b.entity || !st || st.state === "unavailable");
+        const ne = b.el.querySelector(".fp-mb-n");
+        const nt = n > 99 ? "99+" : String(n);
+        if (ne && ne.textContent !== nt) ne.textContent = nt;
+        const last = b.item === "skrzynka" ? this._mailOpened(b) : "";
+        const title = !b.entity ? `${b.name} – wybierz encję w edytorze karty`
+          : `${b.name}: ${n > 0 ? (b.item === "skrzynka" ? `nowe listy (${n})` : `nowe wiadomości (${n})`) : "brak nowych"}${last ? ` · ostatnio otwarta: ${last}` : ""}`
+            + (b.item === "skrzynka" ? " – kliknij, żeby wyzerować" : " – kliknij = nagrania, przytrzymaj = wyzeruj");
+        if (b.el.title !== title) b.el.title = title;
+        continue;
+      }
       if (b.kind === "vent") {
         // świeci, gdy encja jest włączona (wentylator/przełącznik) albo przez chwilę po wciśnięciu przycisku
         const on = (!!st && ["on", "open", "heat", "cool"].includes(st.state)) || (b._pressedUntil || 0) > Date.now();
@@ -2775,6 +3100,92 @@ class HaFloorPlanCard extends HTMLElement {
       const id = b.entity || this._config[b.actionKey || "gate_action"];
       if (id) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true }));
     });
+  }
+
+  // czas ostatniego otwarcia skrzynki (input_datetime / sensor z datą) po polsku, np. „wt 17.12, 14:32”
+  _mailOpened(b) {
+    const st = b.opened && this._hass && this._hass.states ? this._hass.states[b.opened] : null;
+    if (!st || ["unknown", "unavailable", ""].includes(st.state)) return "";
+    let d = null;
+    if (st.attributes && isFinite(Number(st.attributes.timestamp)) && st.attributes.has_date !== false) d = new Date(Number(st.attributes.timestamp) * 1000);
+    else {
+      const t = Date.parse(String(st.state).replace(" ", "T"));
+      if (isFinite(t)) d = new Date(t);
+    }
+    if (!d || isNaN(d.getTime())) return String(st.state);
+    return d.toLocaleString("pl-PL", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  }
+
+  // Skrzynka: klik albo przytrzymanie 1 s = „Na pewno?” → wyzeruj licznik listów.
+  // Głosówka: klik = nagrania (media browser), przytrzymanie 1 s = „Na pewno?” → wyzeruj licznik.
+  _bindMail(el, b) {
+    const holdMs = Number(this._config.gate_hold_ms) || 1000;
+    let timer = null;
+    let held = false;
+    el.style.setProperty("--fp-hold", `${holdMs}ms`);
+    const cancel = () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      el.classList.remove("pressing");
+    };
+    el.addEventListener("contextmenu", (ev) => ev.preventDefault());
+    el.addEventListener("pointerdown", () => {
+      held = false;
+      el.classList.add("pressing");
+      const seq = this._gestureSeq || 0;
+      timer = setTimeout(() => { if (this._gestureBusy(seq)) { cancel(); return; } held = true; cancel(); this._confirmMail(b); }, holdMs);
+    });
+    el.addEventListener("pointerup", () => { if (!held) cancel(); });
+    el.addEventListener("pointerleave", cancel);
+    el.addEventListener("pointercancel", cancel);
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      cancel();
+      if (held) return;
+      if (Date.now() - (this._multiAt || 0) < 900) return; // zaraz po przybliżaniu palcami
+      if (b.item === "skrzynka") { this._confirmMail(b); return; }
+      const path = b.path || DEFAULT_VOICEMAIL_PATH;
+      if (/^https?:\/\//.test(path)) { window.open(path, "_blank"); return; }
+      history.pushState(null, "", path);
+      window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+    });
+  }
+
+  _confirmMail(b) {
+    const wrap = this.querySelector(".fp-wrap");
+    if (!wrap || wrap.querySelector(".fp-confirm")) return;
+    const box = b.item === "skrzynka";
+    const domain = b.entity ? b.entity.split(".")[0] : "";
+    const canAct = ["counter", "input_number", "input_boolean", "number"].includes(domain);
+    const dlg = document.createElement("div");
+    dlg.className = "fp-confirm";
+    dlg.innerHTML = `<div class="fp-confirm-box">
+      <ha-icon icon="${box ? "mdi:mailbox-open-outline" : "mdi:voicemail"}"></ha-icon>
+      <div class="fp-confirm-q"></div><div class="fp-confirm-sub"></div>
+      <div class="fp-confirm-btns"><button class="fp-no">Nie</button><button class="fp-yes">Wyzeruj</button></div></div>`;
+    const n = b._n || 0;
+    dlg.querySelector(".fp-confirm-q").textContent = !b.entity ? `${b.name}: wybierz encję w edytorze karty.`
+      : !canAct ? `Encji ${b.entity} nie da się wyzerować (potrzebny counter.*).`
+      : box ? `Na pewno wyzerować listy w skrzynce${n ? ` (${n})` : ""}?` : `Na pewno wyzerować nowe głosówki${n ? ` (${n})` : ""}?`;
+    const last = box ? this._mailOpened(b) : "";
+    const sub = dlg.querySelector(".fp-confirm-sub");
+    if (last) sub.textContent = `Ostatnio otwarta: ${last}`; else sub.remove();
+    const yes = dlg.querySelector(".fp-yes");
+    if (!canAct) yes.remove();
+    const close = () => dlg.remove();
+    const openedAt = Date.now();
+    dlg.addEventListener("click", (ev) => { ev.stopPropagation(); if (ev.target === dlg && Date.now() - openedAt > 600) close(); });
+    dlg.querySelector(".fp-no").addEventListener("click", close);
+    yes.addEventListener("click", () => {
+      close();
+      if (!this._hass || !b.entity) return;
+      const data = { entity_id: b.entity };
+      if (domain === "counter") this._hass.callService("counter", "reset", data);
+      else if (domain === "input_boolean") this._hass.callService("input_boolean", "turn_off", data);
+      else this._hass.callService(domain, "set_value", { ...data, value: 0 });
+    });
+    wrap.appendChild(dlg);
+    this._placeConfirm(wrap, dlg.querySelector(".fp-confirm-box"), b.el);
   }
 
   _confirmGate(b) {
